@@ -2,7 +2,7 @@ const escapeHTML = value => AureaSafe.escapeHtml(value);
 // Áurea Mayoristas - Main Application Controller (Averaging & Dynamic Pricing Engine)
 const App = {
   clearSessionData() {
-    for(const key of ['items','clients','suppliers','orders','payments','categories','paymentMethods','usersList','dispatchCart','modulesCatalog']) this[key]=[];
+    for(const key of ['items','clients','suppliers','orders','payments','categories','subcategories','paymentMethods','usersList','dispatchCart','modulesCatalog']) this[key]=[];
     for(const key of ['stats','rates','averages','rolesCatalog','currentPermissions']) this[key]={};
     this.puroData={stockGrams:0,purchases:[],deliveries:[]};
     this.balanceGeneralData=null;this.gastosData=null;
@@ -14,7 +14,7 @@ const App = {
       '/api/items':['inventario','despacho','dashboard'], '/api/clients':['joyerias','cartera-clientes','cxc','despacho','dashboard','cuadre-caja'],
       '/api/suppliers':['proveedores','cxp','puro','dashboard'], '/api/orders':['remisiones','cartera-clientes','despacho','dashboard','cuadre-caja'],
       '/api/payments':['cxc','cxp','cartera-clientes','dashboard','cuadre-caja'], '/api/puro':['puro'],
-      '/api/payment-methods':['metodos-pago','despacho','cxc','cxp','cuadre-caja','gastos-operativos'], '/api/categories':['inventario','despacho','puro']
+      '/api/payment-methods':['metodos-pago','despacho','cxc','cxp','cuadre-caja','gastos-operativos'], '/api/categories':['inventario','despacho','puro'], '/api/subcategories':['inventario','despacho','puro']
     };
     if((options.method||'GET')==='GET' && this.currentUser && resources[url] && !resources[url].some(module=>this.hasPermission(module,'canView'))) return new Response(JSON.stringify({success:false}),{status:200,headers:{'Content-Type':'application/json'}});
     const headers = new Headers(options.headers || {});
@@ -47,6 +47,16 @@ const App = {
   orders: [],
   payments: [],
   categories: [],
+  subcategories: [],
+  categoriesModalTab: 'categories',
+  defaultSubcategories: [
+    { id: 'subcat-cadenas', name: 'Cadenas', label: 'Cadenas', description: '' },
+    { id: 'subcat-pulseras', name: 'Pulseras', label: 'Pulseras & Manillas', description: '' },
+    { id: 'subcat-anillos', name: 'Anillos', label: 'Anillos & Sellos', description: '' },
+    { id: 'subcat-dijes', name: 'Dijes', label: 'Dijes & Medallas', description: '' },
+    { id: 'subcat-aretes', name: 'Aretes', label: 'Candongas & Aretes', description: '' },
+    { id: 'subcat-gargantillas', name: 'Gargantillas', label: 'Gargantillas', description: '' }
+  ],
   stats: {},
   activeCategoryFilter: 'all',
   activeSearchQuery: '',
@@ -127,7 +137,7 @@ const App = {
 
   async refreshAllData() {
     try {
-      const [statsRes, ratesRes, itemsRes, clientsRes, suppliersRes, ordersRes, paymentsRes, puroRes, payMethodsRes, catRes] = await Promise.all([
+      const [statsRes, ratesRes, itemsRes, clientsRes, suppliersRes, ordersRes, paymentsRes, puroRes, payMethodsRes, catRes, subcatRes] = await Promise.all([
         this.apiFetch('/api/stats').then(r => r.json()),
         this.apiFetch('/api/rates').then(r => r.json()),
         this.apiFetch('/api/items').then(r => r.json()),
@@ -137,7 +147,8 @@ const App = {
         this.apiFetch('/api/payments').then(r => r.json()),
         this.apiFetch('/api/puro').then(r => r.json()),
         this.apiFetch('/api/payment-methods').then(r => r.json()),
-        this.apiFetch('/api/categories').then(r => r.json()).catch(() => ({ success: false }))
+        this.apiFetch('/api/categories').then(r => r.json()).catch(() => ({ success: false })),
+        this.apiFetch('/api/subcategories').then(r => r.json()).catch(() => ({ success: false }))
       ]);
 
       if (statsRes.success) {
@@ -164,6 +175,10 @@ const App = {
       if (catRes && catRes.success) {
         this.categories = catRes.categories || [];
       }
+      if (subcatRes && subcatRes.success) {
+        this.subcategories = subcatRes.subcategories || [];
+      }
+      this.populateSubcategorySelects();
 
       this.updateSidebarVaultChip();
     } catch (err) {
@@ -1240,95 +1255,55 @@ const App = {
     const container = document.getElementById('remision-print-content');
     if (!modal || !container || !order) return;
 
-    const totalG = Number(order.totalGrams || 0).toFixed(2);
-    const client = (this.clients || []).find(c => c.id === order.clientId) || { tradeName: order.clientName || 'Cliente Mayorista', documentNumber: 'Consumidor Final', phone: '' };
-    const payDetail = order.paymentDetail || {};
-    const orderItems = Array.isArray(order.items) ? order.items : [];
+    const grams = value => Number(value || 0).toFixed(2);
+    const money = value => `$${Number(value || 0).toLocaleString('es-CO')}`;
+    const client = (this.clients || []).find(c => c.id === order.clientId);
+    const clientName = escapeHTML(order.clientName || client?.tradeName || 'Cliente Mayorista');
+    const clientDocument = client?.documentNumber
+      ? escapeHTML([client.documentType, client.documentNumber].filter(Boolean).join(' ')) : '';
+    const contact = escapeHTML([client?.phone, client?.city].filter(Boolean).join(' · '));
+    const date = order.date ? new Date(order.date).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '';
+    const pay = order.paymentDetail || {};
+    const items = Array.isArray(order.items) ? order.items : [];
 
     container.innerHTML = `
-      <div class="remision-container">
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #243b33; padding-bottom: 16px; margin-bottom: 20px;">
-          <div>
-            <h1 style="font-family: 'Cormorant Garamond', Georgia, serif; font-size: 1.5rem; letter-spacing: 0.05em; margin: 0;"><img src="/assets/aurea-symbol.svg" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:10px;">áurea <span style="font:500 10px Inter,Arial,sans-serif;letter-spacing:2px;">MAYORISTAS</span></h1>
-            <p style="font-size: 0.8rem; color: #627469; margin: 2px 0 0;">Plataforma Mayorista de Joyería en Oro 18K Italiano & Nacional</p>
-          </div>
-          <div style="text-align: right;">
-            <div style="font-family: 'JetBrains Mono', monospace; font-size: 1.25rem; font-weight: 800; color: #826a3e;">${order.remisionNumber || 'REM'}</div>
-            <div style="font-size: 0.75rem; color: #627469; margin-top: 4px;">Fecha: ${order.date ? new Date(order.date).toLocaleString('es-CO', {timeZone:'America/Bogota'}) : 'Fecha actual'}</div>
-            <div style="font-size: 0.75rem; font-weight: 700; color: #047857; margin-top: 2px;">ESTADO: ${escapeHTML((order.status || 'Pagado').toUpperCase())}</div>
-          </div>
-        </div>
+      <article class="thermal-receipt" aria-label="Remisión mayorista">
+        <header class="thermal-receipt__header">
+          <h1>Áurea Mayoristas</h1>
+          <p><strong>Remisión ${escapeHTML(order.remisionNumber || 'REM')}</strong></p>
+          ${date ? `<p>${date}</p>` : ''}
+        </header>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; font-size: 0.85rem; background: #fafbf7; padding: 12px; border-radius: 8px;">
-          <div>
-            <div style="font-size: 0.7rem; color: #627469; text-transform: uppercase;">Cliente Mayorista:</div>
-            <div style="font-weight: 800; font-size: 0.95rem; color: #163e35;">${escapeHTML(order.clientName || 'Cliente Mayorista')}</div>
-            <div style="color: #53685e;">DOC: ${escapeHTML(client.documentType || 'NIT')} ${escapeHTML(client.documentNumber || '')}</div>
-            <div style="color: #53685e;">Tel: ${escapeHTML(client.phone || 'Sin registrar')} • ${escapeHTML(client.city || 'Colombia')}</div>
-          </div>
-          <div style="text-align: right;">
-            <div style="font-size: 0.7rem; color: #627469; text-transform: uppercase;">Condición de Venta:</div>
-            <div style="font-weight: 800; font-size: 0.95rem; color: #163e35;">${order.paymentType || 'Contado'}</div>
-            <div style="color: #53685e;">Gramos Totales Despachados: <strong>${totalG} g</strong></div>
-          </div>
-        </div>
+        <section class="thermal-receipt__section">
+          <p><strong>Cliente:</strong> ${clientName}</p>
+          ${clientDocument ? `<p>${clientDocument}</p>` : ''}
+          ${contact ? `<p>${contact}</p>` : ''}
+          <p><strong>Venta:</strong> ${escapeHTML(order.paymentType || 'Contado')} · ${escapeHTML(order.status || 'Pagado')}</p>
+        </section>
 
-        <table class="remision-table">
-          <thead>
-            <tr>
-              <th>Código</th>
-              <th>Descripción & Línea</th>
-              <th style="text-align: right;">Peso Gramos</th>
-              <th style="text-align: right;">Precio Pactado /g</th>
-              <th style="text-align: right;">Subtotal</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${orderItems.map(it => `
-              <tr>
-                <td style="font-family: monospace; font-weight: 700;">${escapeHTML(it.code || 'GEN')}</td>
-                <td>
-                  <strong>${escapeHTML(it.name || 'Joyería')}</strong>
-                  <span style="font-size: 0.75rem; color: #627469;">(${escapeHTML(this.getCategoryBadge(it.category).name)})</span>
-                </td>
-                <td style="text-align: right; font-family: monospace; font-weight: 700;">${Number(it.weightGrams || 0).toFixed(2)} g</td>
-                <td style="text-align: right; font-family: monospace;">$${Number(it.pricePerGram || 0).toLocaleString('es-CO')}</td>
-                <td style="text-align: right; font-family: monospace; font-weight: 800;">$${Number(it.subtotal || 0).toLocaleString('es-CO')}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
+        <ul class="thermal-receipt__section thermal-receipt__items" aria-label="Productos despachados">
+          ${items.map(it => `
+            <li>
+              <p><strong>${escapeHTML(it.name || 'Joyería')}</strong></p>
+              <p>${escapeHTML(it.code || 'GEN')} · ${escapeHTML(this.getCategoryBadge(it.category).name)}</p>
+              <p>${grams(it.weightGrams)} g × ${money(it.pricePerGram)}/g</p>
+              <p class="thermal-receipt__amount"><strong>${money(it.subtotal)}</strong></p>
+            </li>
+          `).join('')}
+        </ul>
 
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-top: 16px; border-top: 2px solid #cbd2c9; padding-top: 16px;">
-          <div style="max-width: 50%; font-size: 0.78rem; color: #627469;">
-            <p><strong>Desglose de Pago:</strong></p>
-            ${(Number(payDetail.cash) || 0) > 0 ? `<p>• Efectivo: $${Number(payDetail.cash).toLocaleString('es-CO')}</p>` : ''}
-            ${(Number(payDetail.transfer) || 0) > 0 ? `<p>• Transferencia: $${Number(payDetail.transfer).toLocaleString('es-CO')}</p>` : ''}
-            ${(Number(payDetail.scrapGoldGrams) || 0) > 0 ? `<p style="color: #826a3e;">• Retal de Oro 18K Recibido: ${payDetail.scrapGoldGrams}g @ $${Number(payDetail.scrapGoldRate || 0).toLocaleString('es-CO')}/g = $${Number(payDetail.scrapGoldAmount || 0).toLocaleString('es-CO')}</p>` : ''}
-            ${(Number(payDetail.creditAmount) || 0) > 0 ? `<p style="color: #dc2626; font-weight: 700;">• Saldo a Cartera (CxC): $${Number(payDetail.creditAmount).toLocaleString('es-CO')}</p>` : ''}
-            <p style="margin-top: 6px; font-style: italic;">Notas: ${escapeHTML(order.notes || 'Sin observaciones')}</p>
-          </div>
+        <section class="thermal-receipt__section thermal-receipt__totals">
+          <p>Peso total: <strong>${grams(order.totalGrams)} g</strong></p>
+          <p class="thermal-receipt__total"><strong>Total: ${money(order.totalAmount)}</strong></p>
+          ${Number(pay.cash) > 0 ? `<p>Efectivo: ${money(pay.cash)}</p>` : ''}
+          ${Number(pay.transfer) > 0 ? `<p>Transferencia: ${money(pay.transfer)}</p>` : ''}
+          ${Number(pay.scrapGoldGrams) > 0 ? `<p>Retal 18K: ${grams(pay.scrapGoldGrams)} g × ${money(pay.scrapGoldRate)}/g = ${money(pay.scrapGoldAmount)}</p>` : ''}
+          ${Number(pay.creditAmount) > 0 ? `<p><strong>Saldo a cartera: ${money(pay.creditAmount)}</strong></p>` : ''}
+        </section>
 
-          <div style="text-align: right;">
-            <div style="font-size: 0.8rem; color: #627469;">TOTAL DESPACHO:</div>
-            <div style="font-family: 'JetBrains Mono', monospace; font-size: 1.6rem; font-weight: 900; color: #163e35;">
-              $${Number(order.totalAmount || 0).toLocaleString('es-CO')}
-            </div>
-            <div style="font-size: 0.85rem; color: #826a3e; font-weight: 700; margin-top: 4px;">
-              PESO TOTAL: ${totalG} GRAMOS
-            </div>
-          </div>
-        </div>
-
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; padding-top: 15px; font-size: 0.8rem; color: #627469; text-align: center;">
-          <div style="border-top: 1px dashed #a0afa4; padding-top: 8px;">
-            Despachado por: <strong>ÁUREA MAYORISTAS</strong>
-          </div>
-          <div style="border-top: 1px dashed #a0afa4; padding-top: 8px;">
-            Recibido a conformidad: <strong>${escapeHTML(order.clientName)}</strong>
-          </div>
-        </div>
-      </div>
+        ${order.notes ? `<section class="thermal-receipt__section"><p><strong>Notas:</strong> ${escapeHTML(order.notes)}</p></section>` : ''}
+        <footer class="thermal-receipt__section">Recibido a conformidad: __________________</footer>
+      </article>
     `;
 
     this.openModal('modal-remision');
@@ -3082,6 +3057,7 @@ const App = {
       if (supplierId) supSelect.onchange();
     }
 
+    this.populateSubcategorySelects();
     document.getElementById('recep-grams-18k').value = '';
     document.getElementById('recep-puro-used').value = '';
     document.getElementById('recep-name').value = '';
@@ -3235,6 +3211,7 @@ const App = {
   // Modal: Nuevo Lote en Bóveda (NO PIECES, NO SALE PRICE)
   openNewItemModal() {
     document.getElementById('form-new-item')?.reset();
+    this.populateSubcategorySelects();
     const catSelect = document.getElementById('item-cat-input');
     if (catSelect && this.categories && this.categories.length > 0) {
       catSelect.innerHTML = this.categories.map(c => 
@@ -3973,11 +3950,51 @@ const App = {
     { label: 'Platino / Oro Blanco', color: '#dddfd7' }
   ],
 
-  openManageCategoriesModal() {
+  openManageCategoriesModal(initialTab = 'categories') {
     this.populateCategoryColorPresets();
     this.resetCategoryForm();
     this.renderCategoriesList();
+    this.resetSubcategoryForm();
+    this.renderSubcategoriesList();
+    this.switchCategoriesModalTab(initialTab);
     this.openModal('modal-manage-categories');
+  },
+
+  switchCategoriesModalTab(tab = 'categories') {
+    this.categoriesModalTab = tab === 'subcategories' ? 'subcategories' : 'categories';
+    const isSub = this.categoriesModalTab === 'subcategories';
+    const catTab = document.getElementById('cat-modal-tab-categories');
+    const subTab = document.getElementById('cat-modal-tab-subcategories');
+    const catPane = document.getElementById('cat-modal-pane-categories');
+    const subPane = document.getElementById('cat-modal-pane-subcategories');
+    if (catTab) catTab.classList.toggle('active', !isSub);
+    if (subTab) subTab.classList.toggle('active', isSub);
+    if (catPane) catPane.style.display = isSub ? 'none' : 'flex';
+    if (subPane) subPane.style.display = isSub ? 'flex' : 'none';
+  },
+
+  getSubcategoriesList() {
+    return (this.subcategories && this.subcategories.length > 0)
+      ? this.subcategories
+      : this.defaultSubcategories;
+  },
+
+  populateSubcategorySelects(preferredMap = {}) {
+    const list = this.getSubcategoriesList();
+    const ids = ['item-subcat-input', 'recep-subcategory'];
+    ids.forEach(id => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const currentVal = preferredMap[id] ?? sel.value;
+      sel.innerHTML = list.map(s =>
+        `<option value="${escapeHTML(s.name)}">${escapeHTML(s.label || s.name)}</option>`
+      ).join('');
+      if (currentVal && list.some(s => s.name === currentVal)) {
+        sel.value = currentVal;
+      } else if (list.length > 0) {
+        sel.value = list[0].name;
+      }
+    });
   },
 
   populateCategoryColorPresets() {
@@ -4194,6 +4211,176 @@ const App = {
     } catch (err) {
       console.error(err);
       alert('Error de conexión al eliminar categoría.');
+    }
+  },
+
+  renderSubcategoriesList() {
+    const container = document.getElementById('subcategories-list-container');
+    const counter = document.getElementById('subcat-total-counter');
+    if (!container) return;
+
+    const list = this.getSubcategoriesList();
+    if (counter) {
+      counter.innerText = `${list.length} subcategorías registradas`;
+    }
+
+    if (list.length === 0) {
+      container.innerHTML = `
+        <div style="text-align: center; padding: 20px; color: var(--text-muted); font-size: 0.85rem;">
+          No hay subcategorías configuradas. Añade una para empezar.
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = list.map(sub => {
+      const subItems = (this.items || []).filter(i => String(i.subcategory || '').toLowerCase() === String(sub.name || '').toLowerCase());
+      const totalGrams = subItems.reduce((acc, it) => acc + (Number(it.weightGrams) || 0), 0);
+      const safeId = escapeHTML(sub.id);
+      const showLabel = sub.label && sub.label !== sub.name;
+
+      return `
+        <div class="cat-item-row">
+          <div style="display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0;">
+            <div class="cat-color-dot" style="background: var(--gold-primary); box-shadow: 0 0 8px rgba(183,155,104,0.45);"></div>
+            <div style="min-width: 0;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span style="font-weight: 800; color: var(--text-headings); font-size: 0.95rem;">${escapeHTML(sub.name)}</span>
+                ${showLabel ? `<span class="ticker-badge" style="color: var(--gold-light); border: 1px solid rgba(183,155,104,0.4); background: rgba(183,155,104,0.12); font-size: 0.72rem; padding: 2px 7px; border-radius: 9999px;">${escapeHTML(sub.label)}</span>` : ''}
+              </div>
+              <div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                ${sub.description ? `${escapeHTML(sub.description)} • ` : ''}
+                <span style="color: var(--gold-light); font-weight: 700;"> ${subItems.length} lotes (${totalGrams.toFixed(1)}g en bóveda)</span>
+              </div>
+            </div>
+          </div>
+
+          <div style="display: flex; gap: 8px; flex-shrink: 0;">
+            <button class="btn btn-secondary btn-sm" onclick="App.editSubcategory('${safeId}')" title="Editar Subcategoría" style="padding: 6px 10px; font-size: 0.78rem;">
+               Editar
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="App.deleteSubcategory('${safeId}')" title="Eliminar Subcategoría" style="padding: 6px 10px; font-size: 0.78rem; color: #f87171; border-color: rgba(239, 68, 68, 0.3);">Eliminar</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  editSubcategory(id) {
+    const sub = this.getSubcategoriesList().find(s => s.id === id);
+    if (!sub) return;
+
+    document.getElementById('subcat-edit-id').value = sub.id;
+    document.getElementById('subcat-name-input').value = sub.name;
+    document.getElementById('subcat-label-input').value = sub.label || '';
+    document.getElementById('subcat-desc-input').value = sub.description || '';
+
+    const title = document.getElementById('subcat-form-title');
+    if (title) title.innerText = ` Editando Subcategoría: "${sub.name}"`;
+
+    const cancelBtn = document.getElementById('btn-cancel-edit-subcat');
+    if (cancelBtn) cancelBtn.style.display = 'inline-block';
+
+    const submitBtn = document.getElementById('btn-submit-subcat');
+    if (submitBtn) submitBtn.innerText = ' Actualizar Subcategoría';
+
+    document.getElementById('form-subcategory')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  },
+
+  resetSubcategoryForm() {
+    const editId = document.getElementById('subcat-edit-id');
+    const nameInput = document.getElementById('subcat-name-input');
+    const labelInput = document.getElementById('subcat-label-input');
+    const descInput = document.getElementById('subcat-desc-input');
+    if (editId) editId.value = '';
+    if (nameInput) nameInput.value = '';
+    if (labelInput) labelInput.value = '';
+    if (descInput) descInput.value = '';
+
+    const title = document.getElementById('subcat-form-title');
+    if (title) title.innerText = ' Añadir Nueva Subcategoría';
+
+    const cancelBtn = document.getElementById('btn-cancel-edit-subcat');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+
+    const submitBtn = document.getElementById('btn-submit-subcat');
+    if (submitBtn) submitBtn.innerText = ' Guardar Subcategoría';
+  },
+
+  async submitSubcategoryForm() {
+    const editId = document.getElementById('subcat-edit-id')?.value;
+    const name = document.getElementById('subcat-name-input')?.value.trim();
+    const label = document.getElementById('subcat-label-input')?.value.trim();
+    const description = document.getElementById('subcat-desc-input')?.value.trim();
+
+    if (!name) {
+      alert('Por favor ingresa un nombre para la subcategoría.');
+      return;
+    }
+
+    const payload = {
+      name,
+      label: label || name,
+      description: description || ''
+    };
+
+    try {
+      const res = await this.apiFetch(editId ? `/api/subcategories/${editId}` : '/api/subcategories', {
+        method: editId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(r => r.json());
+
+      if (res.success) {
+        await this.refreshAllData();
+        this.resetSubcategoryForm();
+        this.renderSubcategoriesList();
+        this.populateSubcategorySelects();
+        this.renderInventory();
+      } else {
+        alert(res.message || 'Error al guardar subcategoría');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error de conexión al procesar subcategoría.');
+    }
+  },
+
+  async deleteSubcategory(id) {
+    const list = this.getSubcategoriesList();
+    const sub = list.find(s => s.id === id);
+    if (!sub) return;
+
+    if (list.length <= 1) {
+      alert('No puedes eliminar la única subcategoría existente.');
+      return;
+    }
+
+    const subItems = (this.items || []).filter(i => i.subcategory === sub.name);
+    let confirmMsg = `¿Deseas eliminar la subcategoría "${sub.name}"?`;
+    if (subItems.length > 0) {
+      confirmMsg += `\n\n ATENCIÓN: Hay ${subItems.length} lotes asignados a esta subcategoría. Al eliminarla, esos lotes se reasignarán automáticamente a otra subcategoría.`;
+    }
+
+    if (!confirm(confirmMsg)) return;
+
+    try {
+      const res = await this.apiFetch(`/api/subcategories/${id}`, {
+        method: 'DELETE'
+      }).then(r => r.json());
+
+      if (res.success) {
+        await this.refreshAllData();
+        this.resetSubcategoryForm();
+        this.renderSubcategoriesList();
+        this.populateSubcategorySelects();
+        this.renderInventory();
+      } else {
+        alert(res.message || 'Error al eliminar subcategoría');
+      }
+    } catch (err) {
+      console.error(err);
+      alert('Error de conexión al eliminar subcategoría.');
     }
   },
 

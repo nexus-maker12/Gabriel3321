@@ -35,6 +35,10 @@ npm start
 - **`Cartera CxC`**: Cuentas por cobrar en pesos y su equivalente en gramos de oro 18K.
 - **`Proveedores & CxP`**: Saldos de mano de obra, deudas en dinero y oro puro en poder de cada taller.
 
+## Impresión de remisiones
+
+En **Remisiones**, abre el despacho y selecciona **Imprimir**. El formato predeterminado es para rollo de **58 mm**. Usa la impresora dedicada y selecciona también papel de **58 mm** en el diálogo de impresión o en las preferencias de la impresora. Si el navegador muestra esas opciones, usa escala **100 %** y desactiva los encabezados y pies de página. Para un rollo de **80 mm**, selecciona ese ancho tanto en la aplicación como en la impresora.
+
 ## Identidad de Áurea
 
 La interfaz incorpora la identidad de Áurea: verde profundo, marfil, dorado suave, símbolo vectorial y modos claro y oscuro. Consulta `design/IDENTIDAD-AUREA.md` para los detalles y la verificación.

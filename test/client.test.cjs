@@ -86,3 +86,15 @@ test('El gramaje manual sincroniza entradas y descarta valores no finitos',()=>{
   scale.setManualWeight('Infinity');assert.equal(scale.currentGrams,0);
   scale.setManualWeight('-2');assert.equal(scale.currentGrams,0);
 });
+test('Los selectores de subcategoría reflejan dinámicamente las subcategorías configuradas',async()=>{
+  const {app,element,context}=client();
+  app.subcategories=[
+    {id:'subcat-cadenas',name:'Cadenas',label:'Cadenas'},
+    {id:'subcat-tobilleras',name:'Tobilleras',label:'Tobilleras 18K'}
+  ];
+  app.populateSubcategorySelects();
+  assert.ok(element('item-subcat-input').innerHTML.includes('Tobilleras 18K'));
+  assert.ok(element('recep-subcategory').innerHTML.includes('value="Tobilleras"'));
+  app.currentUser={role:'auditor'};app.currentPermissions={};let calls=0;context.window.fetch=async()=>{calls++;return new Response('{}');};
+  await app.apiFetch('/api/subcategories');assert.equal(calls,0);
+});

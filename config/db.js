@@ -112,6 +112,9 @@ async function autoSeedOrHydrate() {
       if (Array.isArray(db.categories) && db.categories.length) {
         await models.Category.insertMany(db.categories);
       }
+      if (Array.isArray(db.subcategories) && db.subcategories.length) {
+        await models.Subcategory.insertMany(db.subcategories);
+      }
       if (Array.isArray(db.paymentMethods) && db.paymentMethods.length) {
         await models.PaymentMethod.insertMany(db.paymentMethods);
       }
@@ -153,7 +156,7 @@ async function fetchStateFromMongo() {
   try {
     const [
       rates, items, clients, suppliers, orders, payments,
-      categories, paymentMethods, cashMovements, puro24k, users, roles, sessions
+      categories, subcategories, paymentMethods, cashMovements, puro24k, users, roles, sessions
     ] = await Promise.all([
       models.Rates.findOne().lean(),
       models.Item.find().lean(),
@@ -162,6 +165,7 @@ async function fetchStateFromMongo() {
       models.Order.find().sort({date:-1}).lean(),
       models.Payment.find().sort({date:-1}).lean(),
       models.Category.find().lean(),
+      models.Subcategory.find().lean(),
       models.PaymentMethod.find().lean(),
       models.CashMovement.find().sort({date:-1}).lean(),
       models.Puro24k.findOne().lean(),
@@ -186,6 +190,7 @@ async function fetchStateFromMongo() {
       orders: (orders || []).map(cleanDoc),
       payments: (payments || []).map(cleanDoc),
       categories: (categories || []).map(cleanDoc),
+      subcategories: (subcategories || []).map(cleanDoc),
       paymentMethods: (paymentMethods || []).map(cleanDoc),
       cashMovements: (cashMovements || []).map(cleanDoc),
       puro24k: puro24k ? cleanDoc(puro24k) : { stockGrams: 0, purchases: [], deliveries: [] },

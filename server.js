@@ -223,6 +223,35 @@ function verifyAuthToken(token) {
   return session && session.expiresAt > Date.now() ? {userId:session.userId} : null;
 }
 
+const DEFAULT_SUBCATEGORIES = [
+  { id: 'subcat-cadenas', name: 'Cadenas', label: 'Cadenas', description: '' },
+  { id: 'subcat-pulseras', name: 'Pulseras', label: 'Pulseras & Manillas', description: '' },
+  { id: 'subcat-anillos', name: 'Anillos', label: 'Anillos & Sellos', description: '' },
+  { id: 'subcat-dijes', name: 'Dijes', label: 'Dijes & Medallas', description: '' },
+  { id: 'subcat-aretes', name: 'Aretes', label: 'Candongas & Aretes', description: '' },
+  { id: 'subcat-gargantillas', name: 'Gargantillas', label: 'Gargantillas', description: '' }
+];
+
+function ensureSubcategories(db) {
+  if (!Array.isArray(db.subcategories) || db.subcategories.length === 0) {
+    db.subcategories = DEFAULT_SUBCATEGORIES.map(s => ({ ...s }));
+  }
+  const seen = new Set(db.subcategories.map(s => String(s.name || '').trim().toLowerCase()).filter(Boolean));
+  (db.items || []).forEach(it => {
+    const sub = typeof it.subcategory === 'string' ? it.subcategory.trim() : '';
+    if (sub && !seen.has(sub.toLowerCase())) {
+      seen.add(sub.toLowerCase());
+      db.subcategories.push({
+        id: 'subcat-' + slugifyCategory(sub),
+        name: sub,
+        label: sub,
+        description: ''
+      });
+    }
+  });
+  return db.subcategories;
+}
+
 function ensureDBShape(db) {
   if (!db || typeof db !== 'object') db = {};
   if (!db.rates || typeof db.rates !== 'object') db.rates = {};
@@ -235,6 +264,7 @@ function ensureDBShape(db) {
   if (!Array.isArray(db.orders)) db.orders = [];
   if (!Array.isArray(db.payments)) db.payments = [];
   if (!Array.isArray(db.categories)) db.categories = [];
+  ensureSubcategories(db);
   if (!Array.isArray(db.paymentMethods)) db.paymentMethods = [];
   if (!Array.isArray(db.cashMovements)) db.cashMovements = [];
   if (!Array.isArray(db.users)) db.users = [];
@@ -421,6 +451,7 @@ async function syncStateToMongo(db) {
     if (Array.isArray(db.orders)) tasks.push(syncArrayCollection(models.Order, db.orders));
     if (Array.isArray(db.payments)) tasks.push(syncArrayCollection(models.Payment, db.payments));
     if (Array.isArray(db.categories)) tasks.push(syncArrayCollection(models.Category, db.categories));
+    if (Array.isArray(db.subcategories)) tasks.push(syncArrayCollection(models.Subcategory, db.subcategories));
     if (Array.isArray(db.paymentMethods)) tasks.push(syncArrayCollection(models.PaymentMethod, db.paymentMethods));
     if (Array.isArray(db.cashMovements)) tasks.push(syncArrayCollection(models.CashMovement, db.cashMovements));
     if (Array.isArray(db.users)) tasks.push(syncArrayCollection(models.User, db.users));
@@ -1091,6 +1122,106 @@ app.delete('/api/categories/:id', asyncRoute(async (req,res) => {
   res.json({ 
     success: true, 
     message: `Categoría "${target.name}" eliminada correctamente.${reassignedCount > 0 ? ` ${reassignedCount} lotes reasignados a "${fallbackCat}".` : ''}` 
+  });
+}));
+
+// 4.2 Subcategories (Subcategorías dinámicas de prendas/lotes)
+app.get('/api/subcategories', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  res.json({ success: true, subcategories: ensureSubcategories(db) });
+}));
+
+app.post('/api/subcategories', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  ensureSubcategories(db);
+
+  const name = domain.text(req.body.name, 'Nombre de subcategoría', { required: true });
+  if (db.subcategories.some(s => String(s.name || '').trim().toLowerCase() === name.toLowerCase())) {
+    domain.fail('Ya existe una subcategoría con ese nombre.');
+  }
+
+  const label = domain.text(req.body.label, 'Etiqueta') || name;
+  const description = domain.text(req.body.description, 'Descripción');
+  const subcategory = {
+    id: 'subcat-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+    name,
+    label,
+    description
+  };
+
+  db.subcategories.push(subcategory);
+  await writeDB(db);
+  res.status(201).json({ success: true, subcategory });
+}));
+
+app.put('/api/subcategories/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  ensureSubcategories(db);
+  const idx = db.subcategories.findIndex(s => s.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: 'Subcategoría no encontrada' });
+  }
+
+  const existing = db.subcategories[idx];
+  const newName = domain.text(req.body.name !== undefined ? req.body.name : existing.name, 'Nombre de subcategoría', { required: true });
+  if (db.subcategories.some(s => s.id !== req.params.id && String(s.name || '').trim().toLowerCase() === newName.toLowerCase())) {
+    domain.fail('Ya existe una subcategoría con ese nombre.');
+  }
+
+  const newLabel = req.body.label !== undefined
+    ? (domain.text(req.body.label, 'Etiqueta') || newName)
+    : (existing.label || newName);
+  const newDescription = req.body.description !== undefined
+    ? domain.text(req.body.description, 'Descripción')
+    : (existing.description || '');
+
+  if (newName !== existing.name && Array.isArray(db.items)) {
+    db.items.forEach(it => {
+      if (it.subcategory === existing.name) {
+        it.subcategory = newName;
+      }
+    });
+  }
+
+  db.subcategories[idx] = {
+    ...existing,
+    id: existing.id,
+    name: newName,
+    label: newLabel,
+    description: newDescription
+  };
+
+  await writeDB(db);
+  res.json({ success: true, subcategory: db.subcategories[idx] });
+}));
+
+app.delete('/api/subcategories/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  ensureSubcategories(db);
+  const target = db.subcategories.find(s => s.id === req.params.id);
+  if (!target) {
+    return res.status(404).json({ success: false, message: 'Subcategoría no encontrada' });
+  }
+  if (db.subcategories.length <= 1) {
+    return res.status(400).json({ success: false, message: 'No puedes eliminar la única subcategoría existente.' });
+  }
+
+  db.subcategories = db.subcategories.filter(s => s.id !== req.params.id);
+  const fallbackSub = db.subcategories[0].name;
+  let reassignedCount = 0;
+  if (Array.isArray(db.items)) {
+    db.items.forEach(it => {
+      if (it.subcategory === target.name) {
+        it.subcategory = fallbackSub;
+        reassignedCount++;
+      }
+    });
+  }
+
+  await writeDB(db);
+  res.json({
+    success: true,
+    message: `Subcategoría "${target.name}" eliminada correctamente.${reassignedCount > 0 ? ` ${reassignedCount} lotes reasignados a "${fallbackSub}".` : ''}`
   });
 }));
 

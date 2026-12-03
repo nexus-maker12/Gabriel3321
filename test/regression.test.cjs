@@ -171,6 +171,25 @@ test('Las categorías no pueden duplicar códigos ni cambiar los códigos base',
   const second=await api('/api/categories','POST',{name:'Otra categoría',slug:'otra',badgeText:'Otra'});assert.equal(second.status,201);
   assert.equal((await api('/api/categories/'+second.data.category.id,'PUT',{slug:first.data.category.slug})).status,400);
 });
+test('Las subcategorías conservan las base, permiten CRUD y actualizan lotes en cascada',async()=>{
+  const baseList=(await api('/api/subcategories')).data.subcategories;
+  for(const expected of ['Cadenas','Pulseras','Anillos','Dijes','Aretes','Gargantillas']) assert.ok(baseList.some(s=>s.name===expected));
+  const created=await api('/api/subcategories','POST',{name:'Tobilleras',label:'Tobilleras 18K',description:'Oro fino'});
+  assert.equal(created.status,201);
+  assert.equal((await api('/api/subcategories','POST',{name:'tobilleras'})).status,400);
+  const subId=created.data.subcategory.id;
+  const lot=await api('/api/items','POST',{name:'Lote Tobillera',category:'nacional',subcategory:'Tobilleras',weightGrams:10,costPerGram:100});
+  assert.equal(lot.status,201);
+  const renamed=await api('/api/subcategories/'+subId,'PUT',{name:'Esclavas',label:'Esclavas 18K'});
+  assert.equal(renamed.status,200);
+  assert.equal((await api('/api/items')).data.items.find(i=>i.id===lot.data.item.id).subcategory,'Esclavas');
+  const removed=await api('/api/subcategories/'+subId,'DELETE');
+  assert.equal(removed.status,200);
+  const remaining=(await api('/api/subcategories')).data.subcategories;
+  assert.equal((await api('/api/items')).data.items.find(i=>i.id===lot.data.item.id).subcategory,remaining[0].name);
+  for(const s of remaining.slice(1)) assert.equal((await api('/api/subcategories/'+s.id,'DELETE')).status,200);
+  assert.equal((await api('/api/subcategories/'+remaining[0].id,'DELETE')).status,400);
+});
 test('Reintentar un despacho con la misma clave no duplica venta ni existencias',async()=>{
   const client=await createClient(),item=await createItem();const body=orderBody(client,item);
   const key=crypto.randomUUID();

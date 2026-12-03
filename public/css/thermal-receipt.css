@@ -1,0 +1,87 @@
+#modal-remision {
+  --receipt-width: 48mm;
+}
+
+#modal-remision:has(#remision-paper-width option[value="80"]:checked) {
+  --receipt-width: 72mm;
+}
+
+#modal-remision .modal-card { max-width: 460px; }
+#modal-remision .modal-header, .thermal-print-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.thermal-print-actions select { width: auto; }
+
+.thermal-receipt {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--receipt-width);
+  margin: 0 auto;
+  padding: 1mm;
+  background: #fff;
+  color: #000;
+  font: 10pt/1.3 Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.thermal-receipt p { margin: 0 0 .6mm; }
+.thermal-receipt__header { text-align: center; break-inside: avoid; }
+.thermal-receipt .thermal-receipt__header h1 {
+  margin: 0 0 1mm;
+  color: inherit;
+  font: bold 12pt/1.2 Arial, sans-serif;
+  letter-spacing: normal;
+}
+.thermal-receipt__section {
+  margin: 1.5mm 0 0;
+  border-top: 1px solid;
+  padding: 1.5mm 0 0;
+}
+.thermal-receipt__items { list-style: none; }
+.thermal-receipt__items li, .thermal-receipt__totals { break-inside: avoid; }
+.thermal-receipt__items li + li {
+  border-top: 1px dashed;
+  margin-top: 1mm;
+  padding-top: 1mm;
+}
+.thermal-receipt__amount { text-align: right; }
+.thermal-receipt__total { font-size: 12pt; }
+
+/* The driver supplies the roll width and the printable page length. */
+@page remision-termica { margin: 0; }
+
+@media print {
+  html:has(#modal-remision.active), body:has(#modal-remision.active) {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  body:has(#modal-remision.active) > :not(#modal-remision) {
+    display: none !important;
+  }
+  #modal-remision.active {
+    page: remision-termica;
+    backdrop-filter: none;
+  }
+  #modal-remision.active .modal-header { display: none !important; }
+  #modal-remision.active,
+  #modal-remision.active .modal-card,
+  #modal-remision.active .modal-body {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    transform: none !important;
+  }
+}

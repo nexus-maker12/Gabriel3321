@@ -1305,45 +1305,6 @@ h1, h2, h3, .font-cinzel {
   }
 }
 
-/* Printable Remisión Sheet */
-.remision-container {
-  background: #ffffff;
-  color: #111827;
-  padding: 36px;
-  border-radius: var(--radius-md);
-  max-width: 760px;
-  margin: 0 auto;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-  font-family: 'Inter', sans-serif;
-}
-
-.remision-container h1, 
-.remision-container h2, 
-.remision-container h3 {
-  color: #111827;
-}
-
-.remision-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 20px 0;
-  font-size: 0.85rem;
-}
-
-.remision-table th {
-  background: #f0f3ed;
-  color: #334155;
-  font-weight: 700;
-  padding: 10px 12px;
-  border-bottom: 2px solid #cbd2c9;
-  text-align: left;
-}
-
-.remision-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #dddfd7;
-}
-
 /* Utilities */
 .text-right { text-align: right; }
 .text-center { text-align: center; }
@@ -1361,7 +1322,6 @@ h1, h2, h3, .font-cinzel {
   .gold-ticker-bar, .sidebar, .header-actions, .no-print { display: none !important; }
   .app-container { display: block !important; }
   .main-viewport { padding: 0 !important; max-width: 100% !important; }
-  .remision-container { box-shadow: none !important; padding: 0 !important; width: 100% !important; }
 }
 
 /* Payment Methods Cards & Components */
