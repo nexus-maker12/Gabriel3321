@@ -1516,7 +1516,7 @@ function compileCashLedger(db) {
       category: m.category || (m.type === 'ingreso' ? 'Ingreso Vario' : 'Gasto Operativo'),
       entityType: 'general',
       entityName: m.concept || 'Movimiento de Caja',
-      method: m.method || 'Efectivo en Caja Bóveda Principal (COP)',
+      method: m.method || m.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)',
       reference: m.reference || 'MOV',
       description: m.notes || m.concept,
       amount: Number(m.amount) || 0,
@@ -1692,6 +1692,7 @@ app.post('/api/cash-movements', asyncRoute(async (req,res) => {
     return res.status(400).json({ success: false, message: 'Concepto y monto válido son requeridos.' });
   }
 
+  const chosenMethod = method || req.body.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)';
   const mov = {
     id: 'mov-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     date: date ? (/^\d{4}-\d{2}-\d{2}$/.test(date) ? date+'T00:00:00-05:00' : date) : new Date().toISOString(),
@@ -1699,7 +1700,8 @@ app.post('/api/cash-movements', asyncRoute(async (req,res) => {
     category: category || (type === 'ingreso' ? 'Ingreso Extraordinario' : 'Gasto Operativo'),
     concept: concept.trim(),
     amount: Number(amount) || 0,
-    method: method || 'Efectivo en Caja Bóveda Principal (COP)',
+    method: chosenMethod,
+    paymentMethod: chosenMethod,
     reference: reference || 'MOV-' + Date.now().toString().slice(-6),
     notes: notes || ''
   };
@@ -1861,6 +1863,7 @@ app.post('/api/gastos-operativos', asyncRoute(async (req,res) => {
     return res.status(400).json({ success: false, message: 'Concepto y monto válido mayor a cero son obligatorios.' });
   }
 
+  const chosenMethod = method || req.body.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)';
   const newExpense = {
     id: 'exp-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     date: date ? (/^\d{4}-\d{2}-\d{2}$/.test(date) ? date+'T00:00:00-05:00' : date) : new Date().toISOString(),
@@ -1868,7 +1871,8 @@ app.post('/api/gastos-operativos', asyncRoute(async (req,res) => {
     category: category || 'Gastos Varios & Caja Menor',
     concept: concept.trim(),
     amount: Number(amount),
-    method: method || 'Efectivo en Caja Bóveda Principal (COP)',
+    method: chosenMethod,
+    paymentMethod: chosenMethod,
     reference: reference ? reference.trim() : 'EG-' + Date.now().toString().slice(-6),
     beneficiary: beneficiary ? beneficiary.trim() : '',
     thirdParty: beneficiary ? beneficiary.trim() : '',
@@ -1900,6 +1904,7 @@ app.put('/api/gastos-operativos/:id', asyncRoute(async (req,res) => {
 
   const existing = db.cashMovements[idx];
   if(existing.type!=='egreso') domain.fail('Este movimiento no es un gasto.');
+  const updatedMethod = req.body.method || existing.method || existing.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)';
   db.cashMovements[idx] = {
     ...existing,
     ...req.body,
@@ -1908,7 +1913,8 @@ app.put('/api/gastos-operativos/:id', asyncRoute(async (req,res) => {
     amount: (req.body.amount !== undefined && !isNaN(Number(req.body.amount))) ? Number(req.body.amount) : existing.amount,
     concept: req.body.concept ? req.body.concept.trim() : existing.concept,
     category: req.body.category || existing.category,
-    method: req.body.method || existing.method,
+    method: updatedMethod,
+    paymentMethod: updatedMethod,
     reference: req.body.reference !== undefined ? req.body.reference.trim() : existing.reference,
     beneficiary: req.body.beneficiary !== undefined ? req.body.beneficiary.trim() : (existing.beneficiary || existing.thirdParty || ''),
     thirdParty: req.body.beneficiary !== undefined ? req.body.beneficiary.trim() : (existing.thirdParty || ''),

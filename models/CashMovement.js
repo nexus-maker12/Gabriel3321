@@ -7,8 +7,10 @@ const CashMovementSchema = new mongoose.Schema({
   category: { type: String, required: true },
   concept: { type: String, required: true },
   amount: { type: Number, required: true },
+  method: { type: String, default: '' },
   paymentMethod: { type: String, default: 'Efectivo en Caja Principal' },
   reference: { type: String, default: '' },
+  beneficiary: { type: String, default: '' },
   thirdParty: { type: String, default: '' },
   notes: { type: String, default: '' }
 }, { timestamps: true });
