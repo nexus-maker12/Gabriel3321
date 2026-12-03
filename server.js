@@ -380,7 +380,7 @@ async function getDB() {
   if(requestState.getStore()) return requestState.getStore().db;
   if(process.env.AUREA_STORAGE!=='local' && process.env.MONGODB_URI?.trim()) {
     await connectDB();
-    if(!isMongoConnected()) throw Object.assign(new Error('MongoDB no está disponible.'),{status:503});
+    if(!isMongoConnected()) throw Object.assign(new Error('MongoDB no está disponible.'),{status:503,diagCode:'DB_CONNECT'});
   }
   if (isMongoConnected()) {
     const now = Date.now();
@@ -398,7 +398,7 @@ async function getDB() {
         return cacheDB;
       }
     } catch (err) {
-      throw Object.assign(new Error('No se pudo actualizar el estado de MongoDB.'),{status:503,cause:err});
+      throw Object.assign(new Error('No se pudo actualizar el estado de MongoDB.'),{status:503,cause:err,diagCode:'DB_FETCH',diagDetail:err?.name||'ERR'});
     }
   }
   return cacheDB || readLocalJSON();
@@ -413,8 +413,16 @@ function atomicWrite(data) {
 }
 async function writeDB(data) {
   ensureDBShape(data);
-  if(isMongoConnected()) await syncStateToMongo(data);
-  atomicWrite(data);
+  if(isMongoConnected()) {
+    await syncStateToMongo(data);
+    try {
+      atomicWrite(data);
+    } catch (e) {
+      console.warn('[DB] Cache write warning:', e.message);
+    }
+  } else {
+    atomicWrite(data);
+  }
   cacheDB=structuredClone(data); lastCacheTime=Date.now();
   return true;
 }
@@ -441,29 +449,42 @@ async function syncArrayCollection(Model, list) {
 
 async function syncStateToMongo(db) {
   if (!isMongoConnected() || !db) return;
+  const runTask = (label, promise) => Promise.resolve(promise).catch(err => {
+    console.error('[DB] syncStateToMongo fallo en ' + label + ':', err);
+    if (!err.diagCode) err.diagCode = 'DB_SYNC_' + label.toUpperCase();
+    throw err;
+  });
+  const withoutTimestamps = obj => {
+    const copy = { ...obj };
+    delete copy.createdAt;
+    delete copy.updatedAt;
+    return copy;
+  };
   try {
     const tasks = [];
-    if (db.rates) tasks.push(models.Rates.findOneAndUpdate({}, db.rates, { upsert: true }));
-    if (db.puro24k) tasks.push(models.Puro24k.findOneAndUpdate({}, db.puro24k, { upsert: true }));
-    if (Array.isArray(db.items)) tasks.push(syncArrayCollection(models.Item, db.items));
-    if (Array.isArray(db.clients)) tasks.push(syncArrayCollection(models.Client, db.clients));
-    if (Array.isArray(db.suppliers)) tasks.push(syncArrayCollection(models.Supplier, db.suppliers));
-    if (Array.isArray(db.orders)) tasks.push(syncArrayCollection(models.Order, db.orders));
-    if (Array.isArray(db.payments)) tasks.push(syncArrayCollection(models.Payment, db.payments));
-    if (Array.isArray(db.categories)) tasks.push(syncArrayCollection(models.Category, db.categories));
-    if (Array.isArray(db.subcategories)) tasks.push(syncArrayCollection(models.Subcategory, db.subcategories));
-    if (Array.isArray(db.paymentMethods)) tasks.push(syncArrayCollection(models.PaymentMethod, db.paymentMethods));
-    if (Array.isArray(db.cashMovements)) tasks.push(syncArrayCollection(models.CashMovement, db.cashMovements));
-    if (Array.isArray(db.users)) tasks.push(syncArrayCollection(models.User, db.users));
-    if (Array.isArray(db.sessions)) tasks.push(syncArrayCollection(models.Session, db.sessions));
+    if (db.rates) tasks.push(runTask('Rates', models.Rates.findOneAndUpdate({}, withoutTimestamps(db.rates), { upsert: true })));
+    if (db.puro24k) tasks.push(runTask('Puro24k', models.Puro24k.findOneAndUpdate({}, withoutTimestamps(db.puro24k), { upsert: true })));
+    if (Array.isArray(db.items)) tasks.push(runTask('Item', syncArrayCollection(models.Item, db.items)));
+    if (Array.isArray(db.clients)) tasks.push(runTask('Client', syncArrayCollection(models.Client, db.clients)));
+    if (Array.isArray(db.suppliers)) tasks.push(runTask('Supplier', syncArrayCollection(models.Supplier, db.suppliers)));
+    if (Array.isArray(db.orders)) tasks.push(runTask('Order', syncArrayCollection(models.Order, db.orders)));
+    if (Array.isArray(db.payments)) tasks.push(runTask('Payment', syncArrayCollection(models.Payment, db.payments)));
+    if (Array.isArray(db.categories)) tasks.push(runTask('Category', syncArrayCollection(models.Category, db.categories)));
+    if (Array.isArray(db.subcategories)) tasks.push(runTask('Subcategory', syncArrayCollection(models.Subcategory, db.subcategories)));
+    if (Array.isArray(db.paymentMethods)) tasks.push(runTask('PaymentMethod', syncArrayCollection(models.PaymentMethod, db.paymentMethods)));
+    if (Array.isArray(db.cashMovements)) tasks.push(runTask('CashMovement', syncArrayCollection(models.CashMovement, db.cashMovements)));
+    if (Array.isArray(db.users)) tasks.push(runTask('User', syncArrayCollection(models.User, db.users)));
+    if (Array.isArray(db.sessions)) tasks.push(runTask('Session', syncArrayCollection(models.Session, db.sessions)));
     if (db.roles) {
       const rolesArr = Array.isArray(db.roles) ? db.roles : Object.values(db.roles);
-      tasks.push(syncArrayCollection(models.Role, rolesArr));
+      tasks.push(runTask('Role', syncArrayCollection(models.Role, rolesArr)));
     }
 
     await Promise.all(tasks);
   } catch (err) {
-    throw Object.assign(new Error('No se pudo guardar en MongoDB.'), {status:503,cause:err});
+    const diagCode = err?.diagCode || 'DB_SYNC';
+    const diagDetail = err?.code ? `${err.name}(${err.code})` : (err?.name || 'ERR');
+    throw Object.assign(new Error('No se pudo guardar en MongoDB.'), {status:503,cause:err,diagCode,diagDetail});
   }
 }
 
@@ -2628,9 +2649,10 @@ app.use((err, req, res, next) => {
     return next(err);
   }
   const status=err.status || (err.type==='entity.parse.failed'?400:500);
+  const diagTag = err.diagCode ? (err.diagDetail ? `${err.diagCode}:${err.diagDetail}` : err.diagCode) : (err.name || 'ERR');
   res.status(status).json({
     success: false,
-    message: status<500 ? err.message : 'No se pudo completar la operación. Intenta nuevamente.',
+    message: status<500 ? err.message : `No se pudo completar la operación (${diagTag}). Intenta nuevamente.`,
     error: process.env.NODE_ENV === 'development' ? err.message : undefined
   });
 });

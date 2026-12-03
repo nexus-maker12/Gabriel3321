@@ -25,7 +25,7 @@ async function connectDB() {
   if(process.env.AUREA_STORAGE==='local' || !process.env.MONGODB_URI?.trim()) return false;
   if(connecting) return connecting;
   if(isMongoConnected()) return true;
-  if(Date.now()-lastAttempt < 60000) return false;
+  if(Date.now()-lastAttempt < 3000) return false;
   lastAttempt=Date.now();
   connecting=attemptConnection().finally(()=>{connecting=null;});
   return connecting;
