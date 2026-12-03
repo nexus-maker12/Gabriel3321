@@ -225,3 +225,15 @@ test('Cambiar contraseña invalida las sesiones antiguas',async()=>{
   assert.equal((await login('reader','Reader-2026!')).status,401);
   assert.equal((await login('reader','NewReader-2026!')).status,200);
 });
+test('Acepta líneas del carrito con subtotal, subtotalCost y margen (incluyendo margen negativo)',async()=>{
+  const client=await createClient(),item=await createItem();
+  const res=await api('/api/orders','POST',{
+    clientId:client.id,
+    items:[{itemId:item.id,code:item.code,name:item.name,category:item.category,weightGrams:5,costPerGram:100,pricePerGram:80,subtotal:400,subtotalCost:500,margin:-100}],
+    paymentType:'Contado',
+    paymentDetail:{cash:400,transfer:0,scrapGoldGrams:0,scrapGoldRate:0,scrapGoldAmount:0,creditAmount:0}
+  });
+  assert.equal(res.status,201);
+  assert.equal(res.data.order.totalAmount,400);
+  assert.equal(res.data.order.grossMargin,-100);
+});

@@ -1215,7 +1215,15 @@ const App = {
 
     const orderPayload = {
       clientId,
-      items: this.dispatchCart,
+      items: this.dispatchCart.map(row => ({
+        itemId: row.itemId,
+        code: row.code,
+        name: row.name,
+        category: row.category,
+        weightGrams: row.weightGrams,
+        costPerGram: row.costPerGram,
+        pricePerGram: row.pricePerGram
+      })),
       paymentType,
       paymentDetail: {
         cash,
