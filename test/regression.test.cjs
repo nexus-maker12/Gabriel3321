@@ -610,3 +610,106 @@ test('Valida permisos de remisiones, abonos/retal previos y lotes inactivos al e
   assert.equal((await api('/api/payments','POST',{type:'pago_cxp',entityId:sup.id,amountPesos:0,scrapGoldGrams:spendGrams,scrapGoldRate:50})).status,201);
   assert.equal((await api('/api/orders/'+oid,'PUT',{paymentDetail:{cash:1000,transfer:0,scrapGoldGrams:2,scrapGoldRate:50}})).status,400);
 });
+
+test('Despacho en modalidad Cambio por Oro Puro 24K (Bóveda) + Mano de Obra: creación, arqueo, edición y reverso',async()=>{
+  const cli=await createClient(50000000);
+  const sup=await createSupplier();
+  const item=await createItem(100,250000);
+
+  const puroBeforeRes=await api('/api/puro');
+  const puroBeforeGrams=Number(puroBeforeRes.data.puro.stockGrams)||0;
+  const cuadreBefore=(await api('/api/cuadre-caja')).data.summary.inflowsBreakdown;
+  const balBefore=(await api('/api/balance-general')).data;
+
+  // Despacho 40g 18K (costo $10.000.000): cliente entrega 30g Puro 24K @ $380.000/g ($11.400.000 -> Bóveda)
+  // + M.O. cobrada $25.000/g ($1.000.000): paga $400.000 efectivo y $600.000 queda a crédito CxC
+  const created=await api('/api/orders','POST',{
+    clientId:cli.id,
+    settlementMode:'puro_mo',
+    items:[{itemId:item.id,weightGrams:40,pricePerGram:300000}],
+    paymentDetail:{
+      cash:400000,
+      transfer:0,
+      scrapGoldGrams:0,
+      scrapGoldRate:0,
+      puroGoldGrams:30,
+      puroGoldRate:380000,
+      manoDeObraChargeRate:25000,
+      manoDeObraChargeAmount:1000000,
+      creditAmount:600000
+    },
+    notes:'Cambio por fino + mano de obra'
+  });
+  assert.equal(created.status,201);
+  const ord=created.data.order;
+  assert.equal(ord.settlementMode,'puro_mo');
+  assert.equal(ord.paymentType,'Cambio Puro + M.O.');
+  assert.equal(ord.totalAmount,12400000);
+  assert.equal(ord.totalCostAmount,10000000);
+  assert.equal(ord.grossMargin,2400000);
+  assert.equal(ord.paymentDetail.puroGoldGrams,30);
+  assert.equal(ord.paymentDetail.puroGoldAmount,11400000);
+  assert.equal(ord.paymentDetail.manoDeObraChargeAmount,1000000);
+  assert.equal(ord.paymentDetail.creditAmount,600000);
+  assert.equal(ord.status,'Parcial');
+
+  // Bóveda Puro 24K aumentó en +30g y lote 18K bajó a 60g
+  const puroMid=await api('/api/puro');
+  assert.equal(Number(puroMid.data.puro.stockGrams),Math.round((puroBeforeGrams+30)*100)/100);
+  assert.equal((await api('/api/items')).data.items.find(i=>i.id===item.id).weightGrams,60);
+  assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli.id).currentDebtPesos,600000);
+
+  // Cuadre de Caja: registra Puro 24K recibido sin inflar transferencias bancarias
+  const cuadreAfter=(await api('/api/cuadre-caja')).data.summary.inflowsBreakdown;
+  assert.equal(cuadreAfter.cash-(cuadreBefore.cash||0),400000);
+  assert.equal(cuadreAfter.transfer-(cuadreBefore.transfer||0),0);
+  assert.equal(cuadreAfter.puroGold-(cuadreBefore.puroGold||0),11400000);
+  assert.equal(Math.round((cuadreAfter.puroGoldGrams-(cuadreBefore.puroGoldGrams||0))*100)/100,30);
+
+  // Balance General: suma 30g a Bóveda Puro 24K y NO duplica Oro Puro en Activos Disponibles
+  const balAfter=(await api('/api/balance-general')).data;
+  assert.equal(
+    Math.round((balAfter.activos.realizable.oroPuro24kBoveda.grams-balBefore.activos.realizable.oroPuro24kBoveda.grams)*100)/100,
+    30
+  );
+  assert.equal(
+    balAfter.activos.disponible.cuentas.some(acc=>acc.name.toLowerCase().includes('puro')),
+    false
+  );
+
+  // Editar remisión: cambia Puro recibido a 32g y M.O. total a $1.200.000 (crédito sube a $800.000)
+  const edited=await api('/api/orders/'+ord.id,'PUT',{
+    settlementMode:'puro_mo',
+    paymentDetail:{
+      cash:400000,
+      transfer:0,
+      scrapGoldGrams:0,
+      scrapGoldRate:0,
+      puroGoldGrams:32,
+      puroGoldRate:380000,
+      manoDeObraChargeRate:30000,
+      manoDeObraChargeAmount:1200000
+    }
+  });
+  assert.equal(edited.status,200);
+  assert.equal(edited.data.order.totalAmount,13360000);
+  assert.equal(edited.data.order.grossMargin,3360000);
+  assert.equal(edited.data.order.paymentDetail.creditAmount,800000);
+  assert.equal(Number((await api('/api/puro')).data.puro.stockGrams),Math.round((puroBeforeGrams+32)*100)/100);
+  assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli.id).currentDebtPesos,800000);
+
+  // Entregar todo el stock 24K a taller -> intentar reversar la remisión debe fallar con 400
+  const stockNow=Number((await api('/api/puro')).data.puro.stockGrams);
+  const deliv=await api('/api/puro/deliver','POST',{supplierId:sup.id,grams24k:stockNow,notes:'Entrega prueba bloqueo'});
+  assert.equal(deliv.status,201);
+  assert.equal((await api('/api/orders/'+ord.id,'DELETE')).status,400);
+
+  // Reversar la entrega al taller y luego reversar la remisión -> todo vuelve al estado inicial
+  assert.equal((await api('/api/puro/delivery/'+deliv.data.delivery.id,'DELETE')).status,200);
+  const rev=await api('/api/orders/'+ord.id,'DELETE');
+  assert.equal(rev.status,200);
+  assert.equal(rev.data.puroReverted,32);
+  assert.equal(Number((await api('/api/puro')).data.puro.stockGrams),puroBeforeGrams);
+  assert.equal((await api('/api/items')).data.items.find(i=>i.id===item.id).weightGrams,100);
+  assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli.id).currentDebtPesos,0);
+});

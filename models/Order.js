@@ -25,12 +25,18 @@ const OrderSchema = new mongoose.Schema({
   totalAmount: { type: Number, default: 0 },
   grossMargin: { type: Number, default: 0 },
   paymentType: { type: String, default: 'Contado' },
+  settlementMode: { type: String, default: 'normal' },
   paymentDetail: {
     cash: { type: Number, default: 0 },
     transfer: { type: Number, default: 0 },
     scrapGoldGrams: { type: Number, default: 0 },
     scrapGoldRate: { type: Number, default: 0 },
     scrapGoldAmount: { type: Number, default: 0 },
+    puroGoldGrams: { type: Number, default: 0 },
+    puroGoldRate: { type: Number, default: 0 },
+    puroGoldAmount: { type: Number, default: 0 },
+    manoDeObraChargeRate: { type: Number, default: 0 },
+    manoDeObraChargeAmount: { type: Number, default: 0 },
     creditAmount: { type: Number, default: 0 }
   },
   status: { type: String, default: 'Pagado' },

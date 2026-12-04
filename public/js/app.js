@@ -6,6 +6,7 @@ const App = {
     for(const key of ['stats','rates','averages','rolesCatalog','currentPermissions']) this[key]={};
     this.puroData={stockGrams:0,purchases:[],deliveries:[]};
     this.balanceGeneralData=null;this.gastosData=null;
+    this.dispatchSettlementMode='normal';this._lastDispatchMoEdited='rate';
     this.selectedCarteraClientId=null;this.requestIds?.clear();
   },
   async apiFetch(url, options = {}) {
@@ -61,6 +62,9 @@ const App = {
   activeCategoryFilter: 'all',
   activeSearchQuery: '',
   dispatchCart: [], // Items weighed for wholesale dispatch
+  dispatchSettlementMode: 'normal', // 'normal' | 'puro_mo'
+  _lastDispatchMoEdited: 'rate',
+  _lastEditRemMoEdited: 'total',
   carteraViewMode: 'cards', // 'cards' | 'table'
   selectedCarteraClientId: null,
   selectedClientDetailTab: 'ledger',
@@ -1019,6 +1023,11 @@ const App = {
   renderDespacho() {
     const retalRateInput=document.getElementById('pay-scrap-rate');
     if(retalRateInput && !this.dispatchCart.length) retalRateInput.value=this.rates.retal_oro18k_compra ?? 0;
+    const puroRateInput=document.getElementById('pay-puro-rate');
+    if(puroRateInput && !this.dispatchCart.length && (!puroRateInput.value || Number(puroRateInput.value)===0)) {
+      puroRateInput.value=Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
+    }
+    this.applyDispatchSettlementModeUI();
     // Populate client selector
     const clientSelect = document.getElementById('despacho-client-select');
     if (clientSelect) {
@@ -1213,28 +1222,128 @@ const App = {
     this.renderDispatchTable();
   },
 
+  applyDispatchSettlementModeUI() {
+    const isPuro = this.dispatchSettlementMode === 'puro_mo';
+    document.getElementById('despacho-mode-normal-btn')?.classList.toggle('active', !isPuro);
+    document.getElementById('despacho-mode-puro-btn')?.classList.toggle('active', isPuro);
+    const scrapBox = document.getElementById('despacho-scrap-box');
+    const puroBox = document.getElementById('despacho-puro-mo-box');
+    if (scrapBox) scrapBox.style.display = isPuro ? 'none' : 'block';
+    if (puroBox) puroBox.style.display = isPuro ? 'block' : 'none';
+  },
+
+  setDispatchSettlementMode(mode) {
+    this.dispatchSettlementMode = mode === 'puro_mo' ? 'puro_mo' : 'normal';
+    this.applyDispatchSettlementModeUI();
+    if (this.dispatchSettlementMode === 'puro_mo') {
+      const puroRateEl = document.getElementById('pay-puro-rate');
+      if (puroRateEl && (!puroRateEl.value || Number(puroRateEl.value) === 0)) {
+        puroRateEl.value = Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
+      }
+    }
+    this.calculatePaymentSettlement();
+  },
+
+  fillDispatchPuroLey750() {
+    const cartGrams = this.dispatchCart.reduce((a, c) => a + (Number(c.weightGrams) || 0), 0);
+    const input = document.getElementById('pay-puro-grams');
+    if (input) {
+      input.value = (Math.round(cartGrams * 0.75 * 100) / 100).toFixed(2);
+    }
+    this.calculatePaymentSettlement();
+  },
+
+  onDispatchMoRateInput() {
+    this._lastDispatchMoEdited = 'rate';
+    const cartGrams = this.dispatchCart.reduce((a, c) => a + (Number(c.weightGrams) || 0), 0);
+    const rate = Math.max(0, parseFloat(document.getElementById('pay-mo-rate')?.value) || 0);
+    const totalEl = document.getElementById('pay-mo-total');
+    if (totalEl) {
+      totalEl.value = cartGrams > 0 && rate > 0 ? Math.round(cartGrams * rate) : (rate === 0 ? '' : '0');
+    }
+    this.calculatePaymentSettlement();
+  },
+
+  onDispatchMoTotalInput() {
+    this._lastDispatchMoEdited = 'total';
+    const cartGrams = this.dispatchCart.reduce((a, c) => a + (Number(c.weightGrams) || 0), 0);
+    const total = Math.max(0, parseFloat(document.getElementById('pay-mo-total')?.value) || 0);
+    const rateEl = document.getElementById('pay-mo-rate');
+    if (rateEl) {
+      rateEl.value = cartGrams > 0 && total > 0 ? Math.round(total / cartGrams) : (total === 0 ? '' : '0');
+    }
+    this.calculatePaymentSettlement();
+  },
+
   updateDispatchTotals(totalGrams, totalPesos, grossMargin) {
     const elG = document.getElementById('despacho-total-grams');
-    const elP = document.getElementById('despacho-summary-pesos');
     const elSumG = document.getElementById('despacho-summary-grams');
-    const elSumP = document.getElementById('despacho-summary-pesos');
-    const elMargin = document.getElementById('despacho-summary-margin');
+    const btn75 = document.getElementById('pay-puro-75-btn');
 
     if (elG) elG.innerText = `${totalGrams.toFixed(2)} g`;
-    if (elP) elP.innerText = `${totalPesos.toLocaleString('es-CO')}`;
     if (elSumG) elSumG.innerText = `${totalGrams.toFixed(2)} g`;
-    if (elSumP) elSumP.innerText = `$${totalPesos.toLocaleString('es-CO')}`;
-    if (elMargin) {
-      elMargin.innerText = `Margen estimado: +$${grossMargin.toLocaleString('es-CO')}`;
-      elMargin.style.color = grossMargin >= 0 ? '#34d399' : '#f87171';
-    }
+    if (btn75) btn75.innerText = `Usar 75% (${(totalGrams * 0.75).toFixed(2)} g)`;
 
     this.calculatePaymentSettlement(totalPesos);
   },
 
   calculatePaymentSettlement(totalAmount) {
-    const scrapGrams = parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0;
-    const scrapRate = parseFloat(document.getElementById('pay-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0);
+    const cartGrams = Math.round(this.dispatchCart.reduce((a, c) => a + (Number(c.weightGrams) || 0), 0) * 100) / 100;
+    const cartPesos = this.dispatchCart.reduce((a, c) => a + (Number(c.subtotal) || 0), 0);
+    const cartCost = this.dispatchCart.reduce((a, c) => a + (Number(c.subtotalCost) || 0), 0);
+    const baseTotal = totalAmount !== undefined ? totalAmount : cartPesos;
+
+    const cashAmount = Math.max(0, Math.round(parseFloat(document.getElementById('pay-cash-amount')?.value) || 0));
+    const transferAmount = Math.max(0, Math.round(parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0));
+    const elSumP = document.getElementById('despacho-summary-pesos');
+    const elMargin = document.getElementById('despacho-summary-margin');
+    const creditElem = document.getElementById('pay-credit-balance');
+    const btn75 = document.getElementById('pay-puro-75-btn');
+    if (btn75) btn75.innerText = `Usar 75% (${(cartGrams * 0.75).toFixed(2)} g)`;
+
+    if (this.dispatchSettlementMode === 'puro_mo') {
+      const moRateEl = document.getElementById('pay-mo-rate');
+      const moTotalEl = document.getElementById('pay-mo-total');
+      let moRate = Math.max(0, Math.round(parseFloat(moRateEl?.value) || 0));
+      let moTotal = Math.max(0, Math.round(parseFloat(moTotalEl?.value) || 0));
+      if (this._lastDispatchMoEdited === 'total') {
+        moRate = cartGrams > 0 ? Math.round(moTotal / cartGrams) : 0;
+        if (moRateEl && moTotalEl?.value !== '') moRateEl.value = moRate;
+      } else {
+        moTotal = Math.round(cartGrams * moRate);
+        if (moTotalEl && moRateEl?.value !== '') moTotalEl.value = moTotal;
+      }
+
+      const puroGrams = Math.max(0, Math.round((parseFloat(document.getElementById('pay-puro-grams')?.value) || 0) * 100) / 100);
+      const puroRate = Math.max(0, Math.round(parseFloat(document.getElementById('pay-puro-rate')?.value) || 0));
+      const puroAmount = Math.round(puroGrams * puroRate);
+      const effectiveTotal = puroAmount + moTotal;
+      const effectiveMargin = effectiveTotal - cartCost;
+
+      if (elSumP) elSumP.innerText = `$${effectiveTotal.toLocaleString('es-CO')}`;
+      if (elMargin) {
+        elMargin.innerText = `Margen estimado: ${effectiveMargin >= 0 ? '+' : '-'}$${Math.abs(effectiveMargin).toLocaleString('es-CO')}`;
+        elMargin.style.color = effectiveMargin >= 0 ? '#34d399' : '#f87171';
+      }
+
+      const vaultBadge = document.getElementById('pay-puro-vault-badge');
+      if (vaultBadge) vaultBadge.innerText = `+${puroGrams.toFixed(2)} g a Bóveda`;
+
+      const breakdown = document.getElementById('pay-puro-mo-breakdown');
+      if (breakdown) {
+        breakdown.innerHTML = `<span>Valor Puro 24K → Bóveda: $${puroAmount.toLocaleString('es-CO')}</span><span>A cobrar (M.O.): $${moTotal.toLocaleString('es-CO')}</span>`;
+      }
+
+      const remainingCredit = moTotal - (cashAmount + transferAmount);
+      if (creditElem) {
+        creditElem.innerText = remainingCredit < 0 ? `EXCESO -$${Math.abs(remainingCredit).toLocaleString('es-CO')}` : `$${remainingCredit.toLocaleString('es-CO')}`;
+        creditElem.style.color = remainingCredit < 0 ? 'var(--danger-accent)' : '';
+      }
+      return;
+    }
+
+    const scrapGrams = Math.max(0, parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0);
+    const scrapRate = Math.max(0, parseFloat(document.getElementById('pay-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0));
     const scrapDeduction = Math.round(scrapGrams * scrapRate);
 
     const scrapValElem = document.getElementById('pay-scrap-calc');
@@ -1242,15 +1351,19 @@ const App = {
       scrapValElem.innerText = `-$${scrapDeduction.toLocaleString('es-CO')}`;
     }
 
-    const cashAmount = parseFloat(document.getElementById('pay-cash-amount')?.value) || 0;
-    const transferAmount = parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0;
+    const grossMargin = cartPesos - cartCost;
+    if (elSumP) elSumP.innerText = `$${baseTotal.toLocaleString('es-CO')}`;
+    if (elMargin) {
+      elMargin.innerText = `Margen estimado: ${grossMargin >= 0 ? '+' : '-'}$${Math.abs(grossMargin).toLocaleString('es-CO')}`;
+      elMargin.style.color = grossMargin >= 0 ? '#34d399' : '#f87171';
+    }
 
     const totalPaid = scrapDeduction + cashAmount + transferAmount;
-    const remainingCredit = Math.max(0, totalAmount - totalPaid);
+    const remainingCredit = baseTotal - totalPaid;
 
-    const creditElem = document.getElementById('pay-credit-balance');
     if (creditElem) {
-      creditElem.innerText = `$${remainingCredit.toLocaleString('es-CO')}`;
+      creditElem.innerText = remainingCredit < 0 ? `EXCESO -$${Math.abs(remainingCredit).toLocaleString('es-CO')}` : `$${Math.max(0, remainingCredit).toLocaleString('es-CO')}`;
+      creditElem.style.color = remainingCredit < 0 ? 'var(--danger-accent)' : '';
     }
   },
 
@@ -1270,19 +1383,70 @@ const App = {
       return;
     }
 
-    const client = this.clients.find(c => c.id === clientId);
+    const isPuroMode = this.dispatchSettlementMode === 'puro_mo';
+    const cartGrams = Math.round(this.dispatchCart.reduce((acc, r) => acc + (Number(r.weightGrams) || 0), 0) * 100) / 100;
     const totalPesos = this.dispatchCart.reduce((acc, r) => acc + r.subtotal, 0);
-
-    const scrapGrams = parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0;
-    const scrapRate = parseFloat(document.getElementById('pay-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0);
-    const scrapAmount = Math.round(scrapGrams * scrapRate);
-    const cash = parseFloat(document.getElementById('pay-cash-amount')?.value) || 0;
-    const transfer = parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0;
-    const credit = Math.max(0, totalPesos - (scrapAmount + cash + transfer));
+    const cash = Math.max(0, Math.round(parseFloat(document.getElementById('pay-cash-amount')?.value) || 0));
+    const transfer = Math.max(0, Math.round(parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0));
 
     let paymentType = 'Contado';
-    if (credit === totalPesos) paymentType = 'Credito';
-    else if (credit > 0 || scrapGrams > 0) paymentType = 'Mixto';
+    let paymentDetail;
+
+    if (isPuroMode) {
+      const puroGrams = Math.round((parseFloat(document.getElementById('pay-puro-grams')?.value) || 0) * 100) / 100;
+      const puroRate = Math.round(parseFloat(document.getElementById('pay-puro-rate')?.value) || 0);
+      if (!(puroGrams > 0)) {
+        alert('Ingresa los gramos de Oro Puro 24K recibidos que entran a bóveda.');
+        return;
+      }
+      if (!(puroRate > 0)) {
+        alert('Ingresa la tarifa de valoración ($/g) para el Oro Puro 24K recibido.');
+        return;
+      }
+      const moRateInput = Math.max(0, Math.round(parseFloat(document.getElementById('pay-mo-rate')?.value) || 0));
+      const moTotalInput = Math.max(0, Math.round(parseFloat(document.getElementById('pay-mo-total')?.value) || 0));
+      const moTotal = this._lastDispatchMoEdited === 'total' ? moTotalInput : Math.round(cartGrams * moRateInput);
+      const moRate = this._lastDispatchMoEdited === 'rate' ? moRateInput : (cartGrams > 0 ? Math.round(moTotal / cartGrams) : 0);
+      const puroAmount = Math.round(puroGrams * puroRate);
+      if (cash + transfer > moTotal) {
+        alert('El efectivo y transferencia no pueden superar el valor total de la Mano de Obra.');
+        return;
+      }
+      const credit = Math.max(0, moTotal - (cash + transfer));
+      paymentType = 'Cambio Puro + M.O.';
+      paymentDetail = {
+        cash,
+        transfer,
+        scrapGoldGrams: 0,
+        scrapGoldRate: 0,
+        scrapGoldAmount: 0,
+        puroGoldGrams: puroGrams,
+        puroGoldRate: puroRate,
+        puroGoldAmount: puroAmount,
+        manoDeObraChargeRate: moRate,
+        manoDeObraChargeAmount: moTotal,
+        creditAmount: credit
+      };
+    } else {
+      const scrapGrams = Math.round((parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0) * 100) / 100;
+      const scrapRate = parseFloat(document.getElementById('pay-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0);
+      const scrapAmount = Math.round(scrapGrams * scrapRate);
+      if (scrapAmount + cash + transfer > totalPesos) {
+        alert('Los pagos ingresados superan el valor total del despacho.');
+        return;
+      }
+      const credit = Math.max(0, totalPesos - (scrapAmount + cash + transfer));
+      if (credit === totalPesos) paymentType = 'Credito';
+      else if (credit > 0 || scrapGrams > 0) paymentType = 'Mixto';
+      paymentDetail = {
+        cash,
+        transfer,
+        scrapGoldGrams: scrapGrams,
+        scrapGoldRate: scrapRate,
+        scrapGoldAmount: scrapAmount,
+        creditAmount: credit
+      };
+    }
 
     const orderPayload = {
       clientId,
@@ -1295,15 +1459,9 @@ const App = {
         costPerGram: row.costPerGram,
         pricePerGram: row.pricePerGram
       })),
+      settlementMode: isPuroMode ? 'puro_mo' : 'normal',
       paymentType,
-      paymentDetail: {
-        cash,
-        transfer,
-        scrapGoldGrams: scrapGrams,
-        scrapGoldRate: scrapRate,
-        scrapGoldAmount: scrapAmount,
-        creditAmount: credit
-      },
+      paymentDetail,
       notes: document.getElementById('despacho-notes')?.value || ''
     };
 
@@ -1317,6 +1475,11 @@ const App = {
       if (res.success) {
         alert(`¡Remisión ${res.order.remisionNumber} generada con éxito!`);
         this.dispatchCart = [];
+        for (const id of ['pay-scrap-grams', 'pay-puro-grams', 'pay-mo-rate', 'pay-mo-total', 'pay-cash-amount', 'pay-transfer-amount', 'despacho-notes']) {
+          const el = document.getElementById(id);
+          if (el) el.value = '';
+        }
+        this.setDispatchSettlementMode('normal');
         await this.refreshAllData();
         this.showRemisionPrintModal(res.order);
       } else {
@@ -1343,6 +1506,7 @@ const App = {
     const contact = escapeHTML([client?.phone, client?.city].filter(Boolean).join(' · '));
     const date = order.date ? new Date(order.date).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '';
     const pay = order.paymentDetail || {};
+    const isPuroMode = order.settlementMode === 'puro_mo';
     const items = Array.isArray(order.items) ? order.items : [];
 
     container.innerHTML = `
@@ -1366,8 +1530,12 @@ const App = {
             <li>
               <p><strong>${escapeHTML(it.name || 'Joyería')}</strong></p>
               <p>${escapeHTML(it.code || 'GEN')} · ${escapeHTML(this.getCategoryBadge(it.category).name)}</p>
-              <p>${grams(it.weightGrams)} g × ${money(it.pricePerGram)}/g</p>
-              <p class="thermal-receipt__amount"><strong>${money(it.subtotal)}</strong></p>
+              ${isPuroMode ? `
+                <p>Peso despachado: <strong>${grams(it.weightGrams)} g</strong></p>
+              ` : `
+                <p>${grams(it.weightGrams)} g × ${money(it.pricePerGram)}/g</p>
+                <p class="thermal-receipt__amount"><strong>${money(it.subtotal)}</strong></p>
+              `}
             </li>
           `).join('')}
         </ul>
@@ -1375,6 +1543,8 @@ const App = {
         <section class="thermal-receipt__section thermal-receipt__totals">
           <p>Peso total: <strong>${grams(order.totalGrams)} g</strong></p>
           <p class="thermal-receipt__total"><strong>Total: ${money(order.totalAmount)}</strong></p>
+          ${Number(pay.puroGoldGrams) > 0 ? `<p>Oro Puro 24K (→ Bóveda): ${grams(pay.puroGoldGrams)} g × ${money(pay.puroGoldRate)}/g = ${money(pay.puroGoldAmount)}</p>` : ''}
+          ${(isPuroMode || Number(pay.manoDeObraChargeAmount) > 0) ? `<p>Mano de Obra cobrada: ${money(pay.manoDeObraChargeAmount)}${Number(pay.manoDeObraChargeRate) > 0 ? ` (${money(pay.manoDeObraChargeRate)}/g)` : ''}</p>` : ''}
           ${Number(pay.cash) > 0 ? `<p>Efectivo: ${money(pay.cash)}</p>` : ''}
           ${Number(pay.transfer) > 0 ? `<p>Transferencia: ${money(pay.transfer)}</p>` : ''}
           ${Number(pay.scrapGoldGrams) > 0 ? `<p>Retal 18K: ${grams(pay.scrapGoldGrams)} g × ${money(pay.scrapGoldRate)}/g = ${money(pay.scrapGoldAmount)}</p>` : ''}
@@ -2932,14 +3102,53 @@ const App = {
     this.renderEditRemisionLines();
 
     const detail = order.paymentDetail || {};
+    const mode = order.settlementMode === 'puro_mo' ? 'puro_mo' : 'normal';
+    const modeEl = document.getElementById('edit-rem-mode');
+    if (modeEl) modeEl.value = mode;
+    this._lastEditRemMoEdited = 'total';
     document.getElementById('edit-rem-cash').value = Number(detail.cash) || 0;
     document.getElementById('edit-rem-transfer').value = Number(detail.transfer) || 0;
     document.getElementById('edit-rem-scrap-grams').value = Number(detail.scrapGoldGrams) || 0;
     document.getElementById('edit-rem-scrap-rate').value = Number(detail.scrapGoldRate) || Number(this.rates?.retal_oro18k_compra) || 0;
+    const puroGramsEl = document.getElementById('edit-rem-puro-grams');
+    const puroRateEl = document.getElementById('edit-rem-puro-rate');
+    const moRateEl = document.getElementById('edit-rem-mo-rate');
+    const moTotalEl = document.getElementById('edit-rem-mo-total');
+    if (puroGramsEl) puroGramsEl.value = Number(detail.puroGoldGrams) || 0;
+    if (puroRateEl) puroRateEl.value = Number(detail.puroGoldRate) || Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
+    if (moRateEl) moRateEl.value = Number(detail.manoDeObraChargeRate) || 0;
+    if (moTotalEl) moTotalEl.value = Number(detail.manoDeObraChargeAmount) || 0;
     document.getElementById('edit-rem-notes').value = order.notes || '';
 
-    this.recalcEditRemisionTotals();
+    this.onEditRemisionModeChange();
     this.openModal('modal-edit-remision');
+  },
+
+  onEditRemisionModeChange() {
+    const mode = document.getElementById('edit-rem-mode')?.value === 'puro_mo' ? 'puro_mo' : 'normal';
+    const puroSec = document.getElementById('edit-rem-puro-mo-section');
+    const scrapSec = document.getElementById('edit-rem-scrap-section');
+    if (puroSec) puroSec.style.display = mode === 'puro_mo' ? 'block' : 'none';
+    if (scrapSec) scrapSec.style.display = mode === 'puro_mo' ? 'none' : '';
+    this.recalcEditRemisionTotals();
+  },
+
+  onEditRemMoRateInput() {
+    this._lastEditRemMoEdited = 'rate';
+    const totalGrams = this.editingRemisionLines.reduce((s, l) => s + (Number(l.weightGrams) || 0), 0);
+    const rate = Math.max(0, Math.round(parseFloat(document.getElementById('edit-rem-mo-rate')?.value) || 0));
+    const totalEl = document.getElementById('edit-rem-mo-total');
+    if (totalEl) totalEl.value = totalGrams > 0 ? Math.round(totalGrams * rate) : 0;
+    this.recalcEditRemisionTotals();
+  },
+
+  onEditRemMoTotalInput() {
+    this._lastEditRemMoEdited = 'total';
+    const totalGrams = this.editingRemisionLines.reduce((s, l) => s + (Number(l.weightGrams) || 0), 0);
+    const total = Math.max(0, Math.round(parseFloat(document.getElementById('edit-rem-mo-total')?.value) || 0));
+    const rateEl = document.getElementById('edit-rem-mo-rate');
+    if (rateEl) rateEl.value = totalGrams > 0 ? Math.round(total / totalGrams) : 0;
+    this.recalcEditRemisionTotals();
   },
 
   renderEditRemisionLines() {
@@ -2996,19 +3205,41 @@ const App = {
 
   recalcEditRemisionTotals() {
     let totalGrams = 0;
-    let totalAmount = 0;
+    let lineTotalAmount = 0;
     this.editingRemisionLines.forEach(line => {
       const g = Number(line.weightGrams) || 0;
       const p = Number(line.pricePerGram) || 0;
       totalGrams += g;
-      totalAmount += Math.round(g * p);
+      lineTotalAmount += Math.round(g * p);
     });
+    const mode = document.getElementById('edit-rem-mode')?.value === 'puro_mo' ? 'puro_mo' : 'normal';
     const cash = Math.round(parseFloat(document.getElementById('edit-rem-cash')?.value) || 0);
     const transfer = Math.round(parseFloat(document.getElementById('edit-rem-transfer')?.value) || 0);
-    const scrapGrams = Number(document.getElementById('edit-rem-scrap-grams')?.value) || 0;
-    const scrapRate = Number(document.getElementById('edit-rem-scrap-rate')?.value) || 0;
+    const scrapGrams = mode === 'puro_mo' ? 0 : (Number(document.getElementById('edit-rem-scrap-grams')?.value) || 0);
+    const scrapRate = mode === 'puro_mo' ? 0 : (Number(document.getElementById('edit-rem-scrap-rate')?.value) || 0);
     const scrapAmt = Math.round(scrapGrams * scrapRate);
-    const credit = totalAmount - cash - transfer - scrapAmt;
+
+    let puroGrams = 0, puroRate = 0, puroAmount = 0, moRate = 0, moTotal = 0;
+    let totalAmount = lineTotalAmount;
+    if (mode === 'puro_mo') {
+      puroGrams = Math.round((Number(document.getElementById('edit-rem-puro-grams')?.value) || 0) * 100) / 100;
+      puroRate = Math.round(Number(document.getElementById('edit-rem-puro-rate')?.value) || 0);
+      puroAmount = Math.round(puroGrams * puroRate);
+      const moRateEl = document.getElementById('edit-rem-mo-rate');
+      const moTotalEl = document.getElementById('edit-rem-mo-total');
+      if (this._lastEditRemMoEdited === 'rate') {
+        moRate = Math.max(0, Math.round(parseFloat(moRateEl?.value) || 0));
+        moTotal = Math.round(totalGrams * moRate);
+        if (moTotalEl) moTotalEl.value = moTotal;
+      } else {
+        moTotal = Math.max(0, Math.round(parseFloat(moTotalEl?.value) || 0));
+        moRate = totalGrams > 0 ? Math.round(moTotal / totalGrams) : 0;
+        if (moRateEl) moRateEl.value = moRate;
+      }
+      totalAmount = puroAmount + moTotal;
+    }
+
+    const credit = totalAmount - cash - transfer - scrapAmt - puroAmount;
 
     const gramsEl = document.getElementById('edit-rem-total-grams');
     const totalEl = document.getElementById('edit-rem-total-amount');
@@ -3019,7 +3250,7 @@ const App = {
       credEl.innerText = credit < 0 ? `EXCESO -$${Math.abs(credit).toLocaleString('es-CO')}` : `$${credit.toLocaleString('es-CO')}`;
       credEl.style.color = credit < 0 ? 'var(--danger-accent)' : 'var(--gold-primary)';
     }
-    return { totalGrams, totalAmount, cash, transfer, scrapGrams, scrapRate, credit };
+    return { mode, totalGrams, totalAmount, cash, transfer, scrapGrams, scrapRate, puroGrams, puroRate, puroAmount, moRate, moTotal, credit };
   },
 
   async submitEditRemisionForm() {
@@ -3039,32 +3270,53 @@ const App = {
     }
 
     const totals = this.recalcEditRemisionTotals();
-    if (totals.cash < 0 || totals.transfer < 0 || totals.scrapGrams < 0 || totals.scrapRate < 0) {
-      alert('Los valores de efectivo, transferencia y retal no pueden ser negativos.');
+    if (totals.cash < 0 || totals.transfer < 0 || totals.scrapGrams < 0 || totals.scrapRate < 0 || totals.puroGrams < 0 || totals.puroRate < 0 || totals.moTotal < 0) {
+      alert('Los valores de liquidación no pueden ser negativos.');
       return;
     }
-    if (totals.scrapGrams > 0 && !(totals.scrapRate > 0)) {
+    if (totals.mode === 'puro_mo') {
+      if (!(totals.puroGrams > 0) || !(totals.puroRate > 0)) {
+        alert('En Cambio por Puro 24K + M.O. debes ingresar gramos y tarifa de valoración de Oro Puro 24K mayores a cero.');
+        return;
+      }
+    } else if (totals.scrapGrams > 0 && !(totals.scrapRate > 0)) {
       alert('Define una tarifa de retal mayor que cero.');
       return;
     }
     if (totals.credit < 0) {
-      alert('Los abonos (efectivo + transferencia + retal) superan el valor total de la remisión.');
+      alert('Los abonos ingresados superan el valor a cobrar de la remisión.');
       return;
     }
 
     const payload = {
       clientId: document.getElementById('edit-rem-client')?.value,
+      settlementMode: totals.mode,
       items: this.editingRemisionLines.map(l => ({
         itemId: l.itemId,
         weightGrams: Math.round(Number(l.weightGrams) * 100) / 100,
         pricePerGram: Number(l.pricePerGram)
       })),
-      paymentDetail: {
-        cash: totals.cash,
-        transfer: totals.transfer,
-        scrapGoldGrams: Math.round(totals.scrapGrams * 100) / 100,
-        scrapGoldRate: totals.scrapRate
-      },
+      paymentDetail: totals.mode === 'puro_mo'
+        ? {
+            cash: totals.cash,
+            transfer: totals.transfer,
+            scrapGoldGrams: 0,
+            scrapGoldRate: 0,
+            puroGoldGrams: totals.puroGrams,
+            puroGoldRate: totals.puroRate,
+            manoDeObraChargeRate: totals.moRate,
+            manoDeObraChargeAmount: totals.moTotal
+          }
+        : {
+            cash: totals.cash,
+            transfer: totals.transfer,
+            scrapGoldGrams: Math.round(totals.scrapGrams * 100) / 100,
+            scrapGoldRate: totals.scrapRate,
+            puroGoldGrams: 0,
+            puroGoldRate: 0,
+            manoDeObraChargeRate: 0,
+            manoDeObraChargeAmount: 0
+          },
       notes: document.getElementById('edit-rem-notes')?.value || ''
     };
 
@@ -4151,7 +4403,12 @@ const App = {
 
     if (elIn) elIn.innerText = `$${(summary.totalInflows || 0).toLocaleString('es-CO')}`;
     if (elInSub) elInSub.innerText = `Efectivo: $${(summary.inflowsBreakdown.cash || 0).toLocaleString('es-CO')} | Bancos: $${(summary.inflowsBreakdown.transfer || 0).toLocaleString('es-CO')}`;
-    if (elScrapIn) elScrapIn.innerText = ` Retal 18K recibido: ${(summary.inflowsBreakdown.scrapGoldGrams || 0).toFixed(2)}g ($${(summary.inflowsBreakdown.scrapGold || 0).toLocaleString('es-CO')})`;
+    if (elScrapIn) {
+      const retalTxt = `Retal 18K: ${(summary.inflowsBreakdown.scrapGoldGrams || 0).toFixed(2)}g ($${(summary.inflowsBreakdown.scrapGold || 0).toLocaleString('es-CO')})`;
+      const puroG = Number(summary.inflowsBreakdown.puroGoldGrams || 0);
+      const puro$ = Number(summary.inflowsBreakdown.puroGold || 0);
+      elScrapIn.innerText = puroG > 0 ? `${retalTxt} | Puro 24K → Bóveda: ${puroG.toFixed(2)}g ($${puro$.toLocaleString('es-CO')})` : retalTxt;
+    }
 
     if (elOut) elOut.innerText = `$${(summary.totalOutflows || 0).toLocaleString('es-CO')}`;
     if (elOutSub) elOutSub.innerText = `Puro 24K: $${(summary.outflowsBreakdown.puro24k || 0).toLocaleString('es-CO')} | Talleres M.O: $${(summary.outflowsBreakdown.manoDeObra || 0).toLocaleString('es-CO')}`;

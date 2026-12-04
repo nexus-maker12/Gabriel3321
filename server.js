@@ -1812,6 +1812,7 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
 
   const oldCredit = Number(existing.paymentDetail?.creditAmount ?? (existing.paymentType === 'Credito' ? existing.totalAmount : 0)) || 0;
   const oldScrapGrams = Number(existing.paymentDetail?.scrapGoldGrams) || 0;
+  const oldPuroGrams = Number(existing.paymentDetail?.puroGoldGrams) || 0;
   const prevLineMap = new Map();
   (existing.items || []).forEach(line => {
     if (line.itemId && !prevLineMap.has(line.itemId)) prevLineMap.set(line.itemId, line);
@@ -1826,7 +1827,7 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
   }
 
   const requested = new Map();
-  let totalAmount = 0, totalCostAmount = 0, totalGrams = 0;
+  let lineTotalAmount = 0, totalCostAmount = 0, totalGrams = 0;
   const items = rawItems.map(line => {
     domain.object(line, 'Pesada');
     const item = db.items.find(i => i.id === line.itemId);
@@ -1849,7 +1850,7 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     }
 
     const subtotal = domain.money(weight * pricePerGram);
-    totalAmount += subtotal;
+    lineTotalAmount += subtotal;
     totalCostAmount += domain.money(weight * costPerGram);
     totalGrams += weight;
 
@@ -1867,37 +1868,48 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     };
   });
 
-  if (totalAmount <= 0 || !Number.isSafeInteger(totalAmount)) {
+  if (lineTotalAmount <= 0 || !Number.isSafeInteger(lineTotalAmount)) {
     domain.fail('El total de la remisión no es válido.');
   }
 
+  const averages = calculateAverages(db);
+  const rawSettlementMode = req.body.settlementMode !== undefined
+    ? (req.body.settlementMode === 'puro_mo' ? 'puro_mo' : 'normal')
+    : (existing.settlementMode === 'puro_mo' ? 'puro_mo' : 'normal');
   const detail = req.body.paymentDetail !== undefined
     ? domain.object(req.body.paymentDetail, 'Liquidación')
     : (existing.paymentDetail || {});
-  const cash = domain.money(domain.number(detail.cash, 'Efectivo', { fallback: 0 }));
-  const transfer = domain.money(domain.number(detail.transfer, 'Transferencia', { fallback: 0 }));
-  const scrapGoldGrams = domain.grams(detail.scrapGoldGrams, 'Retal recibido', true);
-  const scrapGoldRate = domain.number(detail.scrapGoldRate, 'Tarifa de retal', { fallback: Number(db.rates?.retal_oro18k_compra) || 0 });
-  if (scrapGoldGrams > 0 && !(scrapGoldRate > 0)) {
-    domain.fail('Define una tarifa de retal mayor que cero.');
-  }
-  const scrapGoldAmount = domain.money(scrapGoldGrams * scrapGoldRate);
-  const creditAmount = domain.money(totalAmount - cash - transfer - scrapGoldAmount);
-  if (creditAmount < 0) {
-    domain.fail('Los pagos superan el valor total de la remisión.');
-  }
+  const settlement = domain.resolveOrderSettlement({
+    db,
+    averages,
+    settlementMode: rawSettlementMode,
+    detail,
+    lineTotalAmount,
+    totalGrams: round2(totalGrams),
+    strictCreditMatch: Boolean(req.body.paymentDetail && domain.own(req.body.paymentDetail, 'creditAmount'))
+  });
+  const { settlementMode, totalAmount, paymentType, paymentDetail } = settlement;
+  const { scrapGoldGrams, puroGoldGrams, creditAmount } = paymentDetail;
 
   const retalDelta = round2(scrapGoldGrams - oldScrapGrams);
   if (retalDelta < 0 && domain.retalStock(db) + retalDelta < -1e-8) {
     domain.fail('No se puede reducir el retal recibido porque parte de ese metal ya fue utilizado en un pago a proveedor.');
   }
 
+  const puroDelta = round2(puroGoldGrams - oldPuroGrams);
+  if (puroDelta < 0 && round2((Number(db.puro24k?.stockGrams) || 0) + puroDelta) < -1e-8) {
+    domain.fail('No se puede reducir el Oro Puro 24K recibido porque parte de ese metal ya fue entregado a un taller.');
+  }
+
   for (const [itemId, weight] of requested) {
     const item = db.items.find(i => i.id === itemId);
     item.weightGrams = round2(item.weightGrams - weight);
   }
+  if (puroDelta !== 0) {
+    if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
+    db.puro24k.stockGrams = round2(Math.max(0, (Number(db.puro24k.stockGrams) || 0) + puroDelta));
+  }
 
-  const averages = calculateAverages(db);
   if (creditAmount > 0 && !(averages.promedioNacional > 0)) {
     domain.fail('Define la tarifa nacional para calcular el equivalente de la cartera.');
   }
@@ -1930,7 +1942,6 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(newNextDebt / averages.promedioNacional) : 0;
   }
 
-  const paymentType = creditAmount === totalAmount ? 'Credito' : (creditAmount || scrapGoldGrams || (cash && transfer) ? 'Mixto' : 'Contado');
   db.orders[orderIdx] = {
     ...existing,
     id: existing.id,
@@ -1944,7 +1955,8 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     totalAmount,
     grossMargin: totalAmount - totalCostAmount,
     paymentType,
-    paymentDetail: { cash, transfer, scrapGoldGrams, scrapGoldRate, scrapGoldAmount, creditAmount },
+    settlementMode,
+    paymentDetail,
     status: creditAmount === 0 ? 'Pagado' : (creditAmount === totalAmount ? 'Pendiente' : 'Parcial'),
     outstandingAmount: creditAmount,
     notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
@@ -1975,6 +1987,11 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
     domain.fail('No se puede reversar esta venta porque el retal 18K recibido ya fue utilizado en un pago a proveedor. Reversa primero el pago CxP.');
   }
 
+  const puroGrams = Number(order.paymentDetail?.puroGoldGrams) || 0;
+  if (puroGrams > 0 && round2((Number(db.puro24k?.stockGrams) || 0) - puroGrams) < -1e-8) {
+    domain.fail('No se puede reversar esta venta porque el Oro Puro 24K recibido ya fue entregado a un taller. Reversa primero la entrega al taller.');
+  }
+
   const client = (db.clients || []).find(c => c.id === order.clientId);
   const creditAmount = Number(order.paymentDetail?.creditAmount ?? (order.paymentType === 'Credito' ? order.totalAmount : 0)) || 0;
   if (creditAmount > 0 && client) {
@@ -1985,6 +2002,9 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
   }
 
   const restoredGrams = restoreOrderItemsToInventory(db, order);
+  if (puroGrams > 0 && db.puro24k) {
+    db.puro24k.stockGrams = round2(Math.max(0, (Number(db.puro24k.stockGrams) || 0) - puroGrams));
+  }
 
   if (client && creditAmount > 0) {
     const averages = calculateAverages(db);
@@ -2004,7 +2024,8 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
     success: true,
     restoredGrams: round2(restoredGrams),
     creditReverted: creditAmount,
-    message: `Despacho ${order.remisionNumber || order.id} reversado correctamente. Se devolvieron ${round2(restoredGrams).toFixed(2)} g al inventario.`
+    puroReverted: round2(puroGrams),
+    message: `Despacho ${order.remisionNumber || order.id} reversado correctamente. Se devolvieron ${round2(restoredGrams).toFixed(2)} g al inventario${puroGrams > 0 ? ` y se descontaron ${round2(puroGrams).toFixed(2)} g de Puro 24K de bóveda` : ''}.`
   });
 }));
 
@@ -2277,6 +2298,26 @@ function compileCashLedger(db) {
       });
     }
 
+    // Oro Puro 24K received into Bóveda 24K
+    if (detail.puroGoldAmount && Number(detail.puroGoldAmount) > 0) {
+      ledger.push({
+        id: `ord-puro-${order.id}`,
+        sourceType: 'order',
+        sourceId: order.id,
+        date: order.date,
+        type: 'ingreso',
+        category: 'Venta Despacho (Oro Puro 24K → Bóveda)',
+        entityType: 'cliente',
+        entityName: clientName,
+        method: 'Oro Puro 24K (Pago en Metal Físico)',
+        reference: order.remisionNumber || 'REM',
+        description: `Oro Puro 24K recibido (a Bóveda): ${detail.puroGoldGrams || 0}g @ $${(detail.puroGoldRate || 0).toLocaleString('es-CO')}/g en ${order.remisionNumber || ''}${Number(detail.manoDeObraChargeAmount) > 0 ? ` · M.O. cobrada: $${Number(detail.manoDeObraChargeAmount).toLocaleString('es-CO')}` : ''}`,
+        amount: Number(detail.puroGoldAmount),
+        scrapGrams: 0,
+        puroGrams: Number(detail.puroGoldGrams) || 0
+      });
+    }
+
     // Credit granted (for tracking pending credits)
     if (detail.creditAmount && Number(detail.creditAmount) > 0) {
       ledger.push({
@@ -2413,8 +2454,13 @@ app.get('/api/cuadre-caja', (req, res) => {
   // Inflows breakdown
   const inflowCash = filtered.filter(i => i.type === 'ingreso' && (i.method || '').toLowerCase().includes('efectivo')).reduce((a, b) => a + b.amount, 0);
   const inflowScrap = filtered.filter(i => i.type === 'ingreso' && (i.method || '').toLowerCase().includes('retal')).reduce((a, b) => a + b.amount, 0);
-  const inflowTransfer = filtered.filter(i => i.type === 'ingreso' && !(i.method || '').toLowerCase().includes('efectivo') && !(i.method || '').toLowerCase().includes('retal')).reduce((a, b) => a + b.amount, 0);
+  const inflowPuro = filtered.filter(i => i.type === 'ingreso' && (i.method || '').toLowerCase().includes('puro')).reduce((a, b) => a + b.amount, 0);
+  const inflowTransfer = filtered.filter(i => {
+    const m = (i.method || '').toLowerCase();
+    return i.type === 'ingreso' && !m.includes('efectivo') && !m.includes('retal') && !m.includes('puro') && !m.includes('metal');
+  }).reduce((a, b) => a + b.amount, 0);
   const inflowScrapGrams = filtered.filter(i => i.type === 'ingreso' && i.scrapGrams > 0).reduce((a, b) => a + b.scrapGrams, 0);
+  const inflowPuroGrams = filtered.filter(i => i.type === 'ingreso' && (Number(i.puroGrams) || 0) > 0).reduce((a, b) => a + (Number(b.puroGrams) || 0), 0);
 
   // Outflows breakdown
   const outflowPuroPurchases = filtered.filter(i => i.type === 'egreso' && i.category.includes('Puro')).reduce((a, b) => a + b.amount, 0);
@@ -2486,7 +2532,9 @@ app.get('/api/cuadre-caja', (req, res) => {
         cash: inflowCash,
         transfer: inflowTransfer,
         scrapGold: inflowScrap,
-        scrapGoldGrams: Number(inflowScrapGrams.toFixed(2))
+        scrapGoldGrams: Number(inflowScrapGrams.toFixed(2)),
+        puroGold: inflowPuro,
+        puroGoldGrams: Number(inflowPuroGrams.toFixed(2))
       },
       outflowsBreakdown: {
         puro24k: outflowPuroPurchases,
@@ -2788,9 +2836,12 @@ app.get('/api/balance-general', (req, res) => {
     }
   });
 
-  // Filter out physical scrap metal accounts from liquid cash accounts to avoid double-counting with physical realizable inventory
+  // Filter out physical scrap/puro metal accounts from liquid cash accounts to avoid double-counting with physical realizable inventory
   const liquidAccounts = Object.values(methodMap)
-    .filter(acc => !acc.name.toLowerCase().includes('retal') && !acc.name.toLowerCase().includes('metal'))
+    .filter(acc => {
+      const lower = acc.name.toLowerCase();
+      return !lower.includes('retal') && !lower.includes('metal') && !lower.includes('puro');
+    })
     .map(acc => ({
       name: acc.name,
       balance: acc.balance,
