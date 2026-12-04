@@ -237,3 +237,71 @@ test('Acepta líneas del carrito con subtotal, subtotalCost y margen (incluyendo
   assert.equal(res.data.order.totalAmount,400);
   assert.equal(res.data.order.grossMargin,-100);
 });
+test('Permite editar y reversar compras de puro 24K respetando stock entregado',async()=>{
+  const pur=await api('/api/puro/purchase','POST',{grams:50,costPerGram:300,supplierName:'Fundición Test',invoiceRef:'F-1'});
+  assert.equal(pur.status,201);
+  const pid=pur.data.purchase.id;
+  const edited=await api('/api/puro/purchase/'+pid,'PUT',{grams:60,costPerGram:310,totalCost:18600,invoiceRef:'F-2'});
+  assert.equal(edited.status,200);
+  assert.equal(edited.data.newPuroStock,60);
+  const sup=await createSupplier();
+  assert.equal((await api('/api/puro/deliver','POST',{supplierId:sup.id,grams24k:40})).status,201);
+  assert.equal((await api('/api/puro/purchase/'+pid,'DELETE')).status,400);
+  const delivId=(await api('/api/puro')).data.puro.deliveries[0].id;
+  assert.equal((await api('/api/puro/delivery/'+delivId,'DELETE')).status,200);
+  const reversed=await api('/api/puro/purchase/'+pid,'DELETE');
+  assert.equal(reversed.status,200);
+  assert.equal(reversed.data.newPuroStock,0);
+});
+test('Permite editar y reversar entregas y recepciones de maquila actualizando taller e inventario',async()=>{
+  await api('/api/puro/purchase','POST',{grams:100,costPerGram:300});
+  const sup=await createSupplier();
+  const deliv=await api('/api/puro/deliver','POST',{supplierId:sup.id,grams24k:40,notes:'Entrega inicial'});
+  assert.equal(deliv.status,201);
+  const did=deliv.data.delivery.id;
+  const edDeliv=await api('/api/puro/delivery/'+did,'PUT',{supplierId:sup.id,grams24k:50,notes:'Ajuste entrega'});
+  assert.equal(edDeliv.status,200);
+  assert.equal(edDeliv.data.supplier.puroInHandsGrams,50);
+  assert.equal((await api('/api/puro')).data.puro.stockGrams,50);
+
+  const rec=await api('/api/puro/receive','POST',{supplierId:sup.id,grams18kReceived:20,grams24kUsed:15,category:'nacional',subcategory:'Cadenas',name:'Cadena Maquila',manoDeObraRate:100});
+  assert.equal(rec.status,201);
+  const rid=rec.data.delivery.id;
+  const itemId=rec.data.item.id;
+  const edRec=await api('/api/puro/delivery/'+rid,'PUT',{grams18kReceived:25,grams24kUsed:20,category:'nacional',subcategory:'Pulseras',name:'Pulsera Maquila',manoDeObraRate:120});
+  assert.equal(edRec.status,200);
+  assert.equal(edRec.data.supplier.puroInHandsGrams,30);
+  assert.equal(edRec.data.supplier.balanceManoDeObra,3000);
+  assert.equal(edRec.data.item.weightGrams,25);
+
+  const client=await createClient();
+  const ord=await api('/api/orders','POST',orderBody(client,{id:itemId},5,500));
+  assert.equal(ord.status,201);
+  assert.equal((await api('/api/puro/delivery/'+rid,'DELETE')).status,400);
+
+  const rec2=await api('/api/puro/receive','POST',{supplierId:sup.id,grams18kReceived:10,grams24kUsed:5,manoDeObraRate:100});
+  assert.equal(rec2.status,201);
+  const revRec=await api('/api/puro/delivery/'+rec2.data.delivery.id,'DELETE');
+  assert.equal(revRec.status,200);
+  const supAfter=(await api('/api/suppliers')).data.suppliers.find(s=>s.id===sup.id);
+  assert.equal(supAfter.puroInHandsGrams,30);
+  assert.equal(supAfter.balanceManoDeObra,3000);
+});
+test('Permite editar saldos de clientes y proveedores mediante endpoints dedicados',async()=>{
+  const client=await createClient(),item=await createItem();
+  const order=await api('/api/orders','POST',orderBody(client,item));
+  assert.equal(order.status,201);
+  const balCli=await api('/api/clients/'+client.id+'/balance','PUT',{currentDebtPesos:500});
+  assert.equal(balCli.status,200);
+  assert.equal(balCli.data.client.currentDebtPesos,500);
+  const updatedOrder=(await api('/api/orders')).data.orders.find(o=>o.id===order.data.order.id);
+  assert.equal(updatedOrder.outstandingAmount,500);
+
+  const sup=await createSupplier();
+  const balSup=await api('/api/suppliers/'+sup.id+'/balance','PUT',{puroInHandsGrams:12.5,balanceManoDeObra:4000,balanceDuePesos:5500,balanceDueGrams:1.2});
+  assert.equal(balSup.status,200);
+  assert.equal(balSup.data.supplier.puroInHandsGrams,12.5);
+  assert.equal(balSup.data.supplier.balanceManoDeObra,4000);
+  assert.equal(balSup.data.supplier.balanceDuePesos,5500);
+  assert.equal(balSup.data.supplier.balanceDueGrams,1.2);
+});

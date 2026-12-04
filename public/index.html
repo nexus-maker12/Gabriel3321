@@ -666,6 +666,7 @@
                   <th class="text-right">Peso Granalla (g)</th>
                   <th class="text-right">Costo /g</th>
                   <th class="text-right">Total Factura ($)</th>
+                  <th class="text-center">Acciones</th>
                 </tr>
               </thead>
               <tbody id="puro-purchases-body">
@@ -694,6 +695,7 @@
                   <th class="text-right">Peso Movido</th>
                   <th class="text-right">Tasa / Mano de Obra</th>
                   <th>Observaciones & Notas</th>
+                  <th class="text-center">Acciones</th>
                 </tr>
               </thead>
               <tbody id="puro-deliveries-body">
@@ -2495,10 +2497,11 @@
   <div class="modal-overlay" id="modal-compra-puro">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Registrar Compra de Oro Puro 24K</h3>
+        <h3 id="modal-compra-puro-title">Registrar Compra de Oro Puro 24K</h3>
         <button class="modal-close">✕</button>
       </div>
       <div class="modal-body">
+        <input type="hidden" id="compra-puro-edit-id" value="">
         <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 16px;">
           Ingresa la compra de granalla o lingotes 24K para actualizar el costo promedio ponderado de puro en bóveda.
         </p>
@@ -2519,6 +2522,10 @@
             <input type="number" id="compra-puro-cost" class="form-control mono" placeholder="ej. 405000">
           </div>
         </div>
+        <div class="form-group">
+          <label class="form-label">Total Factura ($) <span style="font-size: 0.72rem; color: var(--text-dim);">(Opcional: se calcula automático si lo dejas vacío)</span>:</label>
+          <input type="number" min="0" id="compra-puro-total" class="form-control mono" placeholder="Calculado automáticamente (gramos × costo/g)">
+        </div>
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">N° Factura / Referencia:</label>
@@ -2532,7 +2539,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
-        <button class="btn btn-gold" onclick="App.submitCompraPuro()">Guardar Compra de Puro</button>
+        <button class="btn btn-gold" id="btn-submit-compra-puro" onclick="App.submitCompraPuro()">Guardar Compra de Puro</button>
       </div>
     </div>
   </div>
@@ -2541,10 +2548,11 @@
   <div class="modal-overlay" id="modal-entrega-puro">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Entregar Oro Puro 24K a Taller / Proveedor</h3>
+        <h3 id="modal-entrega-puro-title">Entregar Oro Puro 24K a Taller / Proveedor</h3>
         <button class="modal-close">✕</button>
       </div>
       <div class="modal-body">
+        <input type="hidden" id="entrega-puro-edit-id" value="">
         <div id="entrega-puro-stock-hint" style="padding: 10px; background: rgba(183, 155, 104, 0.1); border-radius: 8px; margin-bottom: 16px; font-weight: 700; color: var(--gold-light);">
           Puro en bóveda: 0.00g
         </div>
@@ -2566,7 +2574,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
-        <button class="btn btn-gold" onclick="App.submitEntregaPuro()">Confirmar Entrega de Puro</button>
+        <button class="btn btn-gold" id="btn-submit-entrega-puro" onclick="App.submitEntregaPuro()">Confirmar Entrega de Puro</button>
       </div>
     </div>
   </div>
@@ -2575,10 +2583,11 @@
   <div class="modal-overlay" id="modal-recep-taller">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Recibir Joyería Terminada de Taller</h3>
+        <h3 id="modal-recep-taller-title">Recibir Joyería Terminada de Taller</h3>
         <button class="modal-close">✕</button>
       </div>
       <div class="modal-body">
+        <input type="hidden" id="recep-edit-id" value="">
         <div class="form-group">
           <label class="form-label">Taller / Proveedor:</label>
           <div style="display: flex; gap: 8px;">
@@ -2632,20 +2641,21 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
-        <button class="btn btn-gold" onclick="App.submitRecepcionTaller()">Ingresar a Bóveda & Cargar M.O</button>
+        <button class="btn btn-gold" id="btn-submit-recep-taller" onclick="App.submitRecepcionTaller()">Ingresar a Bóveda & Cargar M.O</button>
       </div>
     </div>
   </div>
 
-  <!-- Modal: Nuevo Lote en Bóveda (SIN PIEZAS Y SIN PRECIO DE VENTA FIJO) -->
+  <!-- Modal: Nuevo / Editar Lote en Bóveda (SIN PIEZAS Y SIN PRECIO DE VENTA FIJO) -->
   <div class="modal-overlay" id="modal-new-item">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Ingreso de Lote de Oro a Bóveda</h3>
+        <h3 id="modal-item-title">Ingreso de Lote de Oro a Bóveda</h3>
         <button class="modal-close">✕</button>
       </div>
       <div class="modal-body">
         <form id="form-new-item">
+          <input type="hidden" id="item-edit-id" value="">
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Código / Referencia:</label>
@@ -2694,6 +2704,11 @@
             </div>
           </div>
 
+          <div class="form-group">
+            <label class="form-label">Observaciones / Notas (Opcional):</label>
+            <input type="text" id="item-desc-input" class="form-control" placeholder="ej. Detalles del tejido o lote">
+          </div>
+
           <p style="font-size: 0.75rem; color: var(--text-dim); margin-top: 6px;">
             * Nota: El precio de venta mayorista no se predetermina; se pacta en caliente con el cliente al momento de pesar y despachar.
           </p>
@@ -2701,7 +2716,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
-        <button class="btn btn-gold" onclick="App.submitNewItem()">Guardar Lote en Bóveda</button>
+        <button class="btn btn-gold" id="btn-submit-item" onclick="App.submitNewItem()">Guardar Lote en Bóveda</button>
       </div>
     </div>
   </div>
@@ -2990,10 +3005,56 @@
             </select>
           </div>
         </div>
+        <div id="newcli-balance-section" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(183, 155, 104, 0.25);">
+          <div style="font-size: 0.78rem; font-weight: 700; color: var(--gold-light); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px;">
+            Ajuste Directo de Saldos CxC
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Saldo Cartera Actual ($):</label>
+              <input type="number" min="0" step="1" id="newcli-debt-pesos" class="form-control mono" placeholder="0">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Equivalente Gramos 18K (g) <span style="font-size: 0.72rem; color: var(--text-dim);">(Opcional / auto)</span>:</label>
+              <input type="number" min="0" step="0.01" id="newcli-debt-grams" class="form-control mono" placeholder="Auto según tarifa">
+            </div>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
         <button class="btn btn-gold" onclick="App.submitJoyeriaForm()">Guardar Joyería</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Editar Saldos de Joyería / Cliente -->
+  <div class="modal-overlay" id="modal-edit-client-balance">
+    <div class="modal-card" style="max-width: 500px;">
+      <div class="modal-header">
+        <h3>Editar Saldos de Joyería</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-cli-bal-id" value="">
+        <div id="edit-cli-bal-name" style="font-weight: 800; color: var(--text-headings); font-size: 1rem; margin-bottom: 14px;"></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Saldo en Pesos ($):</label>
+            <input type="number" min="0" step="1" id="edit-cli-bal-pesos" class="form-control mono" placeholder="0">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Equivalente Gramos 18K (g):</label>
+            <input type="number" min="0" step="0.01" id="edit-cli-bal-grams" class="form-control mono" placeholder="Auto si se deja vacío">
+          </div>
+        </div>
+        <p style="font-size: 0.75rem; color: var(--text-dim); margin-top: 6px;">
+          * Si dejas los gramos vacíos, se calculan automáticamente según el promedio nacional vigente.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">Cancelar</button>
+        <button class="btn btn-gold" onclick="App.submitClientBalance()">Guardar Saldos</button>
       </div>
     </div>
   </div>
@@ -3040,10 +3101,73 @@
           <label class="form-label">Ciudad / Sede:</label>
           <input type="text" id="newsup-city" class="form-control" placeholder="ej. Bucaramanga / Bogotá">
         </div>
+        <div id="newsup-balance-section" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(183, 155, 104, 0.25);">
+          <div style="font-size: 0.78rem; font-weight: 700; color: var(--gold-light); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 10px;">
+            Ajuste Directo de Saldos CxP &amp; Metal
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Oro Puro 24K en Poder (g):</label>
+              <input type="number" min="0" step="0.01" id="newsup-puro-hands" class="form-control mono" placeholder="0.00">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Saldo Mano de Obra ($):</label>
+              <input type="number" min="0" step="1" id="newsup-mo-balance" class="form-control mono" placeholder="0">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Saldo Total Deuda CxP ($):</label>
+              <input type="number" min="0" step="1" id="newsup-due-pesos" class="form-control mono" placeholder="0">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Saldo Deuda en Gramos (g):</label>
+              <input type="number" min="0" step="0.01" id="newsup-due-grams" class="form-control mono" placeholder="0.00">
+            </div>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
         <button class="btn btn-gold" onclick="App.submitProveedorForm()">Guardar Proveedor</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Editar Saldos de Proveedor / Taller -->
+  <div class="modal-overlay" id="modal-edit-supplier-balance">
+    <div class="modal-card" style="max-width: 540px;">
+      <div class="modal-header">
+        <h3>Editar Saldos de Proveedor / Taller</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-sup-bal-id" value="">
+        <div id="edit-sup-bal-name" style="font-weight: 800; color: var(--text-headings); font-size: 1rem; margin-bottom: 14px;"></div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Oro Puro 24K en Poder (g):</label>
+            <input type="number" min="0" step="0.01" id="edit-sup-bal-puro" class="form-control mono" placeholder="0.00">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Saldo Mano de Obra ($):</label>
+            <input type="number" min="0" step="1" id="edit-sup-bal-mo" class="form-control mono" placeholder="0">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Saldo Total Deuda CxP ($):</label>
+            <input type="number" min="0" step="1" id="edit-sup-bal-due-pesos" class="form-control mono" placeholder="0">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Saldo Deuda en Gramos (g):</label>
+            <input type="number" min="0" step="0.01" id="edit-sup-bal-due-grams" class="form-control mono" placeholder="0.00">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">Cancelar</button>
+        <button class="btn btn-gold" onclick="App.submitSupplierBalance()">Guardar Saldos</button>
       </div>
     </div>
   </div>

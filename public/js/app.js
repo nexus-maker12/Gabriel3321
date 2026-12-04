@@ -366,6 +366,12 @@ const App = {
     if (limitElem) limitElem.value = '50000000';
     const riskElem = document.getElementById('newcli-risk');
     if (riskElem) riskElem.value = 'A - Excelente';
+    const balSec = document.getElementById('newcli-balance-section');
+    if (balSec) balSec.style.display = 'none';
+    const debtPesosElem = document.getElementById('newcli-debt-pesos');
+    if (debtPesosElem) debtPesosElem.value = '';
+    const debtGramsElem = document.getElementById('newcli-debt-grams');
+    if (debtGramsElem) debtGramsElem.value = '';
   },
 
   resetProveedorForm() {
@@ -385,6 +391,12 @@ const App = {
     if (phoneElem) phoneElem.value = '';
     const cityElem = document.getElementById('newsup-city');
     if (cityElem) cityElem.value = '';
+    const balSec = document.getElementById('newsup-balance-section');
+    if (balSec) balSec.style.display = 'none';
+    for (const fieldId of ['newsup-puro-hands', 'newsup-mo-balance', 'newsup-due-pesos', 'newsup-due-grams']) {
+      const el = document.getElementById(fieldId);
+      if (el) el.value = '';
+    }
   },
 
   openModal(modalId) {
@@ -697,17 +709,26 @@ const App = {
     if (purchBody) {
       const purchases = this.puroData.purchases || [];
       if (purchases.length === 0) {
-        purchBody.innerHTML = `<tr><td colspan="5" class="text-center" style="padding: 20px;">No hay compras de oro puro registradas</td></tr>`;
+        purchBody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 20px;">No hay compras de oro puro registradas</td></tr>`;
       } else {
-        purchBody.innerHTML = purchases.map(p => `
+        purchBody.innerHTML = purchases.map(p => {
+          const safeId = escapeHTML(p.id);
+          return `
           <tr>
             <td>${p.date ? new Date(p.date).toLocaleDateString('es-CO', {timeZone:'America/Bogota'}) : '-'}</td>
-            <td><strong>${escapeHTML(p.supplierName || 'Proveedor')}</strong> <span style="font-size: 0.72rem; color: var(--text-dim);">(Ref: ${p.invoiceRef || 'S/N'})</span></td>
+            <td><strong>${escapeHTML(p.supplierName || 'Proveedor')}</strong> <span style="font-size: 0.72rem; color: var(--text-dim);">(Ref: ${escapeHTML(p.invoiceRef || 'S/N')})</span></td>
             <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">${Number(p.grams || 0).toFixed(2)} g</td>
             <td class="text-right mono">$${Number(p.costPerGram || 0).toLocaleString('es-CO')} /g</td>
             <td class="text-right mono" style="font-weight: 800; color: var(--text-headings);">$${Number(p.totalCost || 0).toLocaleString('es-CO')}</td>
+            <td class="text-center" style="white-space: nowrap;">
+              <div class="table-actions">
+                <button class="btn btn-secondary btn-sm" onclick="App.openEditCompraPuroModal('${safeId}')" title="Editar Compra 24K">Editar</button>
+                <button class="btn btn-secondary btn-sm" onclick="App.reverseCompraPuro('${safeId}')" title="Reversar Compra 24K" style="color: #f87171;">Reversar</button>
+              </div>
+            </td>
           </tr>
-        `).join('');
+        `;
+        }).join('');
       }
     }
 
@@ -716,10 +737,11 @@ const App = {
     if (delivBody) {
       const deliveries = this.puroData.deliveries || [];
       if (deliveries.length === 0) {
-        delivBody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 20px;">No hay movimientos de maquila con talleres</td></tr>`;
+        delivBody.innerHTML = `<tr><td colspan="7" class="text-center" style="padding: 20px;">No hay movimientos de maquila con talleres</td></tr>`;
       } else {
         delivBody.innerHTML = deliveries.map(d => {
           const isEntrega = d.type === 'entrega_puro';
+          const safeId = escapeHTML(d.id);
           const badge = isEntrega 
             ? `<span class="stat-badge" style="background: rgba(239, 68, 68, 0.2); color: #f87171;"> Entrega a Taller</span>`
             : `<span class="stat-badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399;"> Recibido Terminado</span>`;
@@ -736,6 +758,12 @@ const App = {
                 ${isEntrega ? `Costo: $${Number(d.costAtDelivery || 0).toLocaleString('es-CO')}/g` : `Mano de obra: $${Number(d.manoDeObraRate || 0).toLocaleString('es-CO')}/g`}
               </td>
               <td style="font-size: 0.8rem; color: var(--text-muted);">${escapeHTML(d.notes || '')}</td>
+              <td class="text-center" style="white-space: nowrap;">
+                <div class="table-actions">
+                  <button class="btn btn-secondary btn-sm" onclick="App.openEditDeliveryModal('${safeId}')" title="Editar Operación">Editar</button>
+                  <button class="btn btn-secondary btn-sm" onclick="App.reverseDelivery('${safeId}')" title="Reversar Operación" style="color: #f87171;">Reversar</button>
+                </div>
+              </td>
             </tr>
           `;
         }).join('');
@@ -924,6 +952,7 @@ const App = {
             <button class="btn btn-gold btn-sm" style="flex: 1;" onclick="App.quickDispatchItem('${item.id}')">
                Pesar & Vender
             </button>
+            <button class="btn btn-secondary btn-sm" title="Editar Lote" onclick="App.openEditItemModal('${item.id}')">Editar</button>
             <button class="btn btn-secondary btn-icon btn-sm" title="Ajustar Gramos" onclick="App.editItemPrompt('${item.id}')">Pesar</button>
           </div>
         </div>
@@ -1379,6 +1408,9 @@ const App = {
           </td>
           <td class="text-center" style="white-space: nowrap;">
             <div class="table-actions">
+              <button class="btn btn-outline-gold btn-sm" onclick="App.openEditClientBalanceModal('${client.id}')" title="Editar Saldos CxC">
+                 Saldos
+              </button>
               <button class="btn btn-secondary btn-sm" onclick="App.openEditJoyeriaModal('${client.id}')" title="Editar Joyería">
                  Editar
               </button>
@@ -1416,9 +1448,15 @@ const App = {
     const cityElem = document.getElementById('newcli-city');
     if (cityElem) cityElem.value = client.city || '';
     const limitElem = document.getElementById('newcli-limit-pesos');
-    if (limitElem) limitElem.value = client.creditLimitPesos || 50000000;
+    if (limitElem) limitElem.value = client.creditLimitPesos ?? 50000000;
     const riskElem = document.getElementById('newcli-risk');
     if (riskElem) riskElem.value = client.riskLevel || 'A - Excelente';
+    const balSec = document.getElementById('newcli-balance-section');
+    if (balSec) balSec.style.display = 'block';
+    const debtPesosElem = document.getElementById('newcli-debt-pesos');
+    if (debtPesosElem) debtPesosElem.value = Number(client.currentDebtPesos) || 0;
+    const debtGramsElem = document.getElementById('newcli-debt-grams');
+    if (debtGramsElem) debtGramsElem.value = Number(client.currentDebtGrams) || 0;
 
     const modal = document.getElementById('modal-new-client');
     if (modal) {
@@ -1452,6 +1490,30 @@ const App = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         }).then(r => r.json());
+        if (res.success) {
+          const existing = this.clients.find(c => c.id === id);
+          const debtPesosRaw = document.getElementById('newcli-debt-pesos')?.value;
+          const debtGramsRaw = document.getElementById('newcli-debt-grams')?.value;
+          const nextPesos = debtPesosRaw === '' || debtPesosRaw === undefined ? (Number(existing?.currentDebtPesos) || 0) : Number(debtPesosRaw);
+          const nextGrams = debtGramsRaw === '' || debtGramsRaw === undefined ? '' : Number(debtGramsRaw);
+          const pesosChanged = existing && nextPesos !== (Number(existing.currentDebtPesos) || 0);
+          const gramsChanged = existing && nextGrams !== '' && nextGrams !== (Number(existing.currentDebtGrams) || 0);
+          if (pesosChanged || gramsChanged) {
+            const balRes = await this.apiFetch(`/api/clients/${id}/balance`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                currentDebtPesos: nextPesos,
+                ...(nextGrams !== '' ? { currentDebtGrams: nextGrams } : {})
+              })
+            }).then(r => r.json());
+            if (!balRes.success) {
+              alert('Datos guardados, pero error al ajustar saldo: ' + (balRes.message || 'Error'));
+              return;
+            }
+            res.client = balRes.client;
+          }
+        }
       } else {
         res = await this.apiFetch('/api/clients', {
           method: 'POST',
@@ -1476,6 +1538,54 @@ const App = {
       }
     } catch (e) {
       alert('Error al guardar joyería.');
+    }
+  },
+
+  openEditClientBalanceModal(id) {
+    const client = this.clients.find(c => c.id === id);
+    if (!client) return;
+    document.getElementById('edit-cli-bal-id').value = client.id;
+    const nameEl = document.getElementById('edit-cli-bal-name');
+    if (nameEl) nameEl.innerText = client.tradeName || client.name;
+    document.getElementById('edit-cli-bal-pesos').value = Number(client.currentDebtPesos) || 0;
+    document.getElementById('edit-cli-bal-grams').value = Number(client.currentDebtGrams) || 0;
+    this.openModal('modal-edit-client-balance');
+  },
+
+  async submitClientBalance() {
+    const id = document.getElementById('edit-cli-bal-id')?.value;
+    const pesosRaw = document.getElementById('edit-cli-bal-pesos')?.value;
+    const gramsRaw = document.getElementById('edit-cli-bal-grams')?.value;
+    const currentDebtPesos = Number(pesosRaw);
+    if (!id || !Number.isFinite(currentDebtPesos) || currentDebtPesos < 0) {
+      alert('Ingresa un saldo en pesos válido (mayor o igual a cero).');
+      return;
+    }
+    const payload = { currentDebtPesos };
+    if (gramsRaw !== undefined && gramsRaw !== '') {
+      const currentDebtGrams = Number(gramsRaw);
+      if (!Number.isFinite(currentDebtGrams) || currentDebtGrams < 0) {
+        alert('El equivalente en gramos debe ser mayor o igual a cero.');
+        return;
+      }
+      payload.currentDebtGrams = currentDebtGrams;
+    }
+    try {
+      const res = await this.apiFetch(`/api/clients/${id}/balance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(r => r.json());
+      if (res.success) {
+        alert('¡Saldo de la joyería actualizado correctamente!');
+        this.closeAllModals();
+        await this.refreshAllData();
+        this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo actualizar el saldo'));
+      }
+    } catch (e) {
+      alert('Error de conexión al actualizar saldo de la joyería.');
     }
   },
 
@@ -1569,6 +1679,9 @@ const App = {
           </td>
           <td class="text-center" style="white-space: nowrap;">
             <div class="table-actions">
+              <button class="btn btn-outline-gold btn-sm" onclick="App.openEditSupplierBalanceModal('${sup.id}')" title="Editar Saldos CxP y Metal">
+                 Saldos
+              </button>
               <button class="btn btn-secondary btn-sm" onclick="App.openEditProveedorModal('${sup.id}')" title="Editar Proveedor">
                  Editar
               </button>
@@ -1605,6 +1718,16 @@ const App = {
     if (phoneElem) phoneElem.value = sup.phone || '';
     const cityElem = document.getElementById('newsup-city');
     if (cityElem) cityElem.value = sup.city || '';
+    const balSec = document.getElementById('newsup-balance-section');
+    if (balSec) balSec.style.display = 'block';
+    const puroHandsElem = document.getElementById('newsup-puro-hands');
+    if (puroHandsElem) puroHandsElem.value = Number(sup.puroInHandsGrams) || 0;
+    const moBalElem = document.getElementById('newsup-mo-balance');
+    if (moBalElem) moBalElem.value = Number(sup.balanceManoDeObra) || 0;
+    const duePesosElem = document.getElementById('newsup-due-pesos');
+    if (duePesosElem) duePesosElem.value = Number(sup.balanceDuePesos) || 0;
+    const dueGramsElem = document.getElementById('newsup-due-grams');
+    if (dueGramsElem) dueGramsElem.value = Number(sup.balanceDueGrams) || 0;
 
     const modal = document.getElementById('modal-new-supplier');
     if (modal) {
@@ -1636,6 +1759,35 @@ const App = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         }).then(r => r.json());
+        if (res.success) {
+          const existing = this.suppliers.find(s => s.id === id);
+          const puroHands = Number(document.getElementById('newsup-puro-hands')?.value ?? existing?.puroInHandsGrams ?? 0);
+          const moBalance = Number(document.getElementById('newsup-mo-balance')?.value ?? existing?.balanceManoDeObra ?? 0);
+          const duePesos = Number(document.getElementById('newsup-due-pesos')?.value ?? existing?.balanceDuePesos ?? 0);
+          const dueGrams = Number(document.getElementById('newsup-due-grams')?.value ?? existing?.balanceDueGrams ?? 0);
+          const changed = existing && (
+            puroHands !== (Number(existing.puroInHandsGrams) || 0) ||
+            moBalance !== (Number(existing.balanceManoDeObra) || 0) ||
+            duePesos !== (Number(existing.balanceDuePesos) || 0) ||
+            dueGrams !== (Number(existing.balanceDueGrams) || 0)
+          );
+          if (changed) {
+            const balRes = await this.apiFetch(`/api/suppliers/${id}/balance`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                puroInHandsGrams: puroHands,
+                balanceManoDeObra: moBalance,
+                balanceDuePesos: duePesos,
+                balanceDueGrams: dueGrams
+              })
+            }).then(r => r.json());
+            if (!balRes.success) {
+              alert('Datos guardados, pero error al ajustar saldos: ' + (balRes.message || 'Error'));
+              return;
+            }
+          }
+        }
       } else {
         res = await this.apiFetch('/api/suppliers', {
           method: 'POST',
@@ -1654,6 +1806,48 @@ const App = {
       }
     } catch (e) {
       alert('Error al guardar proveedor.');
+    }
+  },
+
+  openEditSupplierBalanceModal(id) {
+    const sup = this.suppliers.find(s => s.id === id);
+    if (!sup) return;
+    document.getElementById('edit-sup-bal-id').value = sup.id;
+    const nameEl = document.getElementById('edit-sup-bal-name');
+    if (nameEl) nameEl.innerText = sup.name;
+    document.getElementById('edit-sup-bal-puro').value = Number(sup.puroInHandsGrams) || 0;
+    document.getElementById('edit-sup-bal-mo').value = Number(sup.balanceManoDeObra) || 0;
+    document.getElementById('edit-sup-bal-due-pesos').value = Number(sup.balanceDuePesos) || 0;
+    document.getElementById('edit-sup-bal-due-grams').value = Number(sup.balanceDueGrams) || 0;
+    this.openModal('modal-edit-supplier-balance');
+  },
+
+  async submitSupplierBalance() {
+    const id = document.getElementById('edit-sup-bal-id')?.value;
+    const puroInHandsGrams = Number(document.getElementById('edit-sup-bal-puro')?.value);
+    const balanceManoDeObra = Number(document.getElementById('edit-sup-bal-mo')?.value);
+    const balanceDuePesos = Number(document.getElementById('edit-sup-bal-due-pesos')?.value);
+    const balanceDueGrams = Number(document.getElementById('edit-sup-bal-due-grams')?.value);
+    if (!id || [puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams].some(v => !Number.isFinite(v) || v < 0)) {
+      alert('Todos los saldos deben ser números mayores o iguales a cero.');
+      return;
+    }
+    try {
+      const res = await this.apiFetch(`/api/suppliers/${id}/balance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams })
+      }).then(r => r.json());
+      if (res.success) {
+        alert('¡Saldos del proveedor / taller actualizados correctamente!');
+        this.closeAllModals();
+        await this.refreshAllData();
+        this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudieron actualizar los saldos'));
+      }
+    } catch (e) {
+      alert('Error de conexión al actualizar saldos del proveedor.');
     }
   },
 
@@ -2947,17 +3141,46 @@ const App = {
     });
   },
 
-  // Modal: Registrar Compra de Puro 24K (Granalla)
+  // Modal: Registrar / Editar Compra de Puro 24K (Granalla)
   openCompraPuroModal() {
-    // Populate suppliers
+    document.getElementById('compra-puro-edit-id').value = '';
+    const titleEl = document.getElementById('modal-compra-puro-title');
+    if (titleEl) titleEl.innerText = 'Registrar Compra de Oro Puro 24K';
+    const btnEl = document.getElementById('btn-submit-compra-puro');
+    if (btnEl) btnEl.innerText = 'Guardar Compra de Puro';
     const supSelect = document.getElementById('compra-puro-supplier-select');
     if (supSelect) {
       supSelect.innerHTML = `<option value="">-- Seleccionar Proveedor de Oro Puro --</option>` +
-        this.suppliers.map(s => `<option value="${s.id}">${s.name} (${s.category})</option>`).join('');
+        this.suppliers.map(s => `<option value="${s.id}">${escapeHTML(s.name)} (${escapeHTML(s.category)})</option>`).join('');
     }
     document.getElementById('compra-puro-grams').value = '';
     document.getElementById('compra-puro-cost').value = Number(this.averages?.promedioPuro24k ?? 0);
+    const totalEl = document.getElementById('compra-puro-total');
+    if (totalEl) totalEl.value = '';
+    const refEl = document.getElementById('compra-puro-ref');
+    if (refEl) refEl.value = '';
+    const notesEl = document.getElementById('compra-puro-notes');
+    if (notesEl) notesEl.value = '';
     this.openModal('modal-compra-puro');
+  },
+
+  openEditCompraPuroModal(id) {
+    const purchase = (this.puroData?.purchases || []).find(p => p.id === id);
+    if (!purchase) return;
+    this.openCompraPuroModal();
+    document.getElementById('compra-puro-edit-id').value = purchase.id;
+    const titleEl = document.getElementById('modal-compra-puro-title');
+    if (titleEl) titleEl.innerText = 'Editar Compra de Oro Puro 24K';
+    const btnEl = document.getElementById('btn-submit-compra-puro');
+    if (btnEl) btnEl.innerText = 'Actualizar Compra de Puro';
+    const supSelect = document.getElementById('compra-puro-supplier-select');
+    if (supSelect) supSelect.value = purchase.supplierId || '';
+    document.getElementById('compra-puro-grams').value = Number(purchase.grams) || 0;
+    document.getElementById('compra-puro-cost').value = Number(purchase.costPerGram) || 0;
+    const totalEl = document.getElementById('compra-puro-total');
+    if (totalEl) totalEl.value = Number(purchase.totalCost) || '';
+    document.getElementById('compra-puro-ref').value = purchase.invoiceRef || '';
+    document.getElementById('compra-puro-notes').value = purchase.notes || '';
   },
 
   openNewPurchaseModal() {
@@ -2965,8 +3188,10 @@ const App = {
   },
 
   async submitCompraPuro() {
+    const editId = document.getElementById('compra-puro-edit-id')?.value;
     const grams = parseFloat(document.getElementById('compra-puro-grams').value) || 0;
     const costPerGram = parseFloat(document.getElementById('compra-puro-cost').value) || 0;
+    const totalRaw = document.getElementById('compra-puro-total')?.value;
     const supplierId = document.getElementById('compra-puro-supplier-select').value;
     const invoiceRef = document.getElementById('compra-puro-ref').value;
     const notes = document.getElementById('compra-puro-notes').value;
@@ -2976,30 +3201,64 @@ const App = {
       return;
     }
 
+    const payload = { grams, costPerGram, supplierId, invoiceRef, notes };
+    if (totalRaw !== undefined && totalRaw !== '' && Number(totalRaw) > 0) {
+      payload.totalCost = Number(totalRaw);
+    }
+
     try {
-      const res = await this.apiFetch('/api/puro/purchase', {
-        method: 'POST',
+      const res = await this.apiFetch(editId ? `/api/puro/purchase/${editId}` : '/api/puro/purchase', {
+        method: editId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grams, costPerGram, supplierId, invoiceRef, notes })
+        body: JSON.stringify(payload)
       }).then(r => r.json());
 
       if (res.success) {
-        alert(`¡Compra de ${grams}g de Puro 24K registrada! Nuevo costo promedio ponderado de puro: $${res.newAverageCost.toLocaleString('es-CO')}/g`);
+        alert(editId
+          ? `¡Compra actualizada! Stock 24K: ${Number(res.newPuroStock || 0).toFixed(2)}g • Promedio: $${Number(res.newAverageCost || 0).toLocaleString('es-CO')}/g`
+          : `¡Compra de ${grams}g de Puro 24K registrada! Nuevo costo promedio ponderado de puro: $${res.newAverageCost.toLocaleString('es-CO')}/g`);
         this.closeAllModals();
         await this.refreshAllData();
         this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo procesar la compra.'));
       }
     } catch (e) {
-      alert('Error al registrar compra de puro.');
+      alert('Error al guardar compra de puro.');
     }
   },
 
-  // Modal: Entregar Oro Puro 24K a Taller
+  async reverseCompraPuro(id) {
+    const purchase = (this.puroData?.purchases || []).find(p => p.id === id);
+    if (!purchase) return;
+    if (!confirm(`¿Deseas reversar la compra de ${Number(purchase.grams || 0).toFixed(2)} g (${purchase.supplierName || 'Proveedor'})?\n\nEsto descontará el gramaje de la bóveda de Oro Puro 24K.`)) {
+      return;
+    }
+    try {
+      const res = await this.apiFetch(`/api/puro/purchase/${id}`, { method: 'DELETE' }).then(r => r.json());
+      if (res.success) {
+        alert(res.message || 'Compra reversada correctamente.');
+        await this.refreshAllData();
+        this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo reversar la compra.'));
+      }
+    } catch (e) {
+      alert('Error al reversar compra de puro.');
+    }
+  },
+
+  // Modal: Entregar / Editar Oro Puro 24K a Taller
   openEntregaPuroModal(supplierId = null) {
+    document.getElementById('entrega-puro-edit-id').value = '';
+    const titleEl = document.getElementById('modal-entrega-puro-title');
+    if (titleEl) titleEl.innerText = 'Entregar Oro Puro 24K a Taller / Proveedor';
+    const btnEl = document.getElementById('btn-submit-entrega-puro');
+    if (btnEl) btnEl.innerText = 'Confirmar Entrega de Puro';
     const supSelect = document.getElementById('entrega-puro-supplier-select');
     if (supSelect) {
       supSelect.innerHTML = `<option value="">-- Seleccionar Taller / Proveedor --</option>` +
-        this.suppliers.map(s => `<option value="${s.id}" ${s.id === supplierId ? 'selected' : ''}>${s.name} (Puro en poder: ${s.puroInHandsGrams || 0}g)</option>`).join('');
+        this.suppliers.map(s => `<option value="${s.id}" ${s.id === supplierId ? 'selected' : ''}>${escapeHTML(s.name)} (Puro en poder: ${s.puroInHandsGrams || 0}g)</option>`).join('');
     }
     const avgPuroVal = Number(this.averages?.promedioPuro24k ?? 0);
     document.getElementById('entrega-puro-stock-hint').innerText = 
@@ -3015,6 +3274,7 @@ const App = {
   },
 
   async submitEntregaPuro() {
+    const editId = document.getElementById('entrega-puro-edit-id')?.value;
     const supplierId = document.getElementById('entrega-puro-supplier-select').value;
     const grams24k = parseFloat(document.getElementById('entrega-puro-grams').value) || 0;
     const notes = document.getElementById('entrega-puro-notes').value;
@@ -3029,14 +3289,16 @@ const App = {
     }
 
     try {
-      const res = await this.apiFetch('/api/puro/deliver', {
-        method: 'POST',
+      const res = await this.apiFetch(editId ? `/api/puro/delivery/${editId}` : '/api/puro/deliver', {
+        method: editId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ supplierId, grams24k, notes })
       }).then(r => r.json());
 
       if (res.success) {
-        alert(`¡Entregados ${grams24k}g de Puro 24K a ${res.supplier.name}! Saldo de puro actualizado.`);
+        alert(editId
+          ? `¡Entrega actualizada! Puro en poder de ${res.supplier.name}: ${Number(res.supplier.puroInHandsGrams || 0).toFixed(2)}g.`
+          : `¡Entregados ${grams24k}g de Puro 24K a ${res.supplier.name}! Saldo de puro actualizado.`);
         this.closeAllModals();
         await this.refreshAllData();
         this.render();
@@ -3044,16 +3306,37 @@ const App = {
         alert('Error: ' + res.message);
       }
     } catch (e) {
-      alert('Error al registrar entrega de puro.');
+      alert('Error al guardar entrega de puro.');
     }
   },
 
-  // Modal: Recibir Joyería de Taller (Liquidando Mano de Obra)
+  // Modal: Recibir / Editar Joyería de Taller (Liquidando Mano de Obra)
+  populateRecepCategorySelect(selectedSlug = '') {
+    const catSelect = document.getElementById('recep-category');
+    if (!catSelect) return;
+    if (this.categories && this.categories.length > 0) {
+      catSelect.innerHTML = this.categories.map(c =>
+        `<option value="${escapeHTML(c.slug)}">${escapeHTML(c.badgeText || c.name)}</option>`
+      ).join('');
+      if (selectedSlug && !this.categories.some(c => c.slug === selectedSlug)) {
+        catSelect.innerHTML += `<option value="${escapeHTML(selectedSlug)}">${escapeHTML(selectedSlug)}</option>`;
+      }
+    }
+    if (selectedSlug) catSelect.value = selectedSlug;
+  },
+
   openRecepcionTallerModal(supplierId = null) {
+    document.getElementById('recep-edit-id').value = '';
+    const titleEl = document.getElementById('modal-recep-taller-title');
+    if (titleEl) titleEl.innerText = 'Recibir Joyería Terminada de Taller';
+    const btnEl = document.getElementById('btn-submit-recep-taller');
+    if (btnEl) btnEl.innerText = 'Ingresar a Bóveda & Cargar M.O';
+
     const supSelect = document.getElementById('recep-supplier-select');
     if (supSelect) {
+      supSelect.disabled = false;
       supSelect.innerHTML = `<option value="">-- Seleccionar Taller / Proveedor --</option>` +
-        this.suppliers.map(s => `<option value="${s.id}" ${s.id === supplierId ? 'selected' : ''}>${s.name} (M.O: $${(s.manoDeObraPerGram || 22000).toLocaleString('es-CO')}/g - Puro en poder: ${s.puroInHandsGrams || 0}g)</option>`).join('');
+        this.suppliers.map(s => `<option value="${s.id}" ${s.id === supplierId ? 'selected' : ''}>${escapeHTML(s.name)} (M.O: $${(s.manoDeObraPerGram || 22000).toLocaleString('es-CO')}/g - Puro en poder: ${s.puroInHandsGrams || 0}g)</option>`).join('');
       
       supSelect.onchange = () => {
         const sup = this.suppliers.find(s => s.id === supSelect.value);
@@ -3065,6 +3348,7 @@ const App = {
       if (supplierId) supSelect.onchange();
     }
 
+    this.populateRecepCategorySelect();
     this.populateSubcategorySelects();
     document.getElementById('recep-grams-18k').value = '';
     document.getElementById('recep-puro-used').value = '';
@@ -3073,14 +3357,54 @@ const App = {
     this.openModal('modal-recep-taller');
   },
 
+  openEditDeliveryModal(id) {
+    const d = (this.puroData?.deliveries || []).find(item => item.id === id);
+    if (!d) return;
+    if (d.type === 'entrega_puro') {
+      this.openEntregaPuroModal(d.supplierId);
+      document.getElementById('entrega-puro-edit-id').value = d.id;
+      const titleEl = document.getElementById('modal-entrega-puro-title');
+      if (titleEl) titleEl.innerText = 'Editar Entrega de Oro Puro 24K';
+      const btnEl = document.getElementById('btn-submit-entrega-puro');
+      if (btnEl) btnEl.innerText = 'Actualizar Entrega de Puro';
+      document.getElementById('entrega-puro-grams').value = Number(d.grams24k) || 0;
+      document.getElementById('entrega-puro-notes').value = d.notes || '';
+      return;
+    }
+
+    this.openRecepcionTallerModal(d.supplierId);
+    document.getElementById('recep-edit-id').value = d.id;
+    const titleEl = document.getElementById('modal-recep-taller-title');
+    if (titleEl) titleEl.innerText = 'Editar Recepción de Taller';
+    const btnEl = document.getElementById('btn-submit-recep-taller');
+    if (btnEl) btnEl.innerText = 'Actualizar Recepción & M.O';
+    const supSelect = document.getElementById('recep-supplier-select');
+    if (supSelect) supSelect.disabled = true;
+
+    const linkedItem = d.itemCreatedId
+      ? (this.items || []).find(i => i.id === d.itemCreatedId)
+      : (this.items || []).find(i => typeof i.description === 'string' && i.description.includes(`Recibido de ${d.supplierName || ''}.`) && i.description.includes(`Metal 24K utilizado: ${Number(d.grams24kUsed) || 0}g.`));
+
+    document.getElementById('recep-grams-18k').value = Number(d.grams18kReceived) || 0;
+    document.getElementById('recep-puro-used').value = Number(d.grams24kUsed) || 0;
+    const moRate = Number(d.manoDeObraRate) || (linkedItem?.description?.match(/Mano de obra:\s*\$([\d.,]+)\/g/i)?.[1]?.replace(/[^\d]/g, '')) || 0;
+    document.getElementById('recep-mo-rate').value = moRate;
+    this.populateRecepCategorySelect(d.category || linkedItem?.category || '');
+    if (linkedItem?.subcategory) {
+      this.populateSubcategorySelects({ 'recep-subcategory': linkedItem.subcategory });
+    }
+    document.getElementById('recep-name').value = linkedItem?.name || d.notes || '';
+  },
+
   async submitRecepcionTaller() {
+    const editId = document.getElementById('recep-edit-id')?.value;
     const supplierId = document.getElementById('recep-supplier-select').value;
     const grams18kReceived = parseFloat(document.getElementById('recep-grams-18k').value) || 0;
     const grams24kUsed = parseFloat(document.getElementById('recep-puro-used').value) || 0;
     const category = document.getElementById('recep-category').value;
     const subcategory = document.getElementById('recep-subcategory').value;
     const name = document.getElementById('recep-name').value;
-    const manoDeObraRate = parseFloat(document.getElementById('recep-mo-rate').value) || 22000;
+    const manoDeObraRate = Number(document.getElementById('recep-mo-rate').value || 0);
 
     if (!supplierId || grams18kReceived <= 0) {
       alert('Selecciona el taller e ingresa los gramos recibidos.');
@@ -3088,8 +3412,8 @@ const App = {
     }
 
     try {
-      const res = await this.apiFetch('/api/puro/receive', {
-        method: 'POST',
+      const res = await this.apiFetch(editId ? `/api/puro/delivery/${editId}` : '/api/puro/receive', {
+        method: editId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           supplierId,
@@ -3103,13 +3427,40 @@ const App = {
       }).then(r => r.json());
 
       if (res.success) {
-        alert(`¡Recibido lote de ${grams18kReceived}g! Costo total integrado: $${res.item.costPerGram.toLocaleString('es-CO')}/g. Mano de obra cargada a CxP: $${res.delivery.manoDeObraTotal.toLocaleString('es-CO')}.`);
+        alert(editId
+          ? `¡Recepción actualizada! Costo lote: $${Number(res.item?.costPerGram || 0).toLocaleString('es-CO')}/g • M.O: $${Number(res.delivery?.manoDeObraTotal || 0).toLocaleString('es-CO')}.`
+          : `¡Recibido lote de ${grams18kReceived}g! Costo total integrado: $${res.item.costPerGram.toLocaleString('es-CO')}/g. Mano de obra cargada a CxP: $${res.delivery.manoDeObraTotal.toLocaleString('es-CO')}.`);
         this.closeAllModals();
         await this.refreshAllData();
         this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo procesar la recepción.'));
       }
     } catch (e) {
       alert('Error al recibir joyería terminada.');
+    }
+  },
+
+  async reverseDelivery(id) {
+    const d = (this.puroData?.deliveries || []).find(item => item.id === id);
+    if (!d) return;
+    const desc = d.type === 'entrega_puro'
+      ? `la entrega de ${Number(d.grams24k || 0).toFixed(2)} g 24K a ${d.supplierName}`
+      : `la recepción de ${Number(d.grams18kReceived || 0).toFixed(2)} g 18K de ${d.supplierName}`;
+    if (!confirm(`¿Deseas reversar ${desc}?\n\nSe revertirán automáticamente los saldos de oro puro, mano de obra y el lote en inventario.`)) {
+      return;
+    }
+    try {
+      const res = await this.apiFetch(`/api/puro/delivery/${id}`, { method: 'DELETE' }).then(r => r.json());
+      if (res.success) {
+        alert(res.message || 'Operación reversada correctamente.');
+        await this.refreshAllData();
+        this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo reversar la operación.'));
+      }
+    } catch (e) {
+      alert('Error al reversar la operación de maquila.');
     }
   },
 
@@ -3216,18 +3567,35 @@ const App = {
     }
   },
 
-  // Modal: Nuevo Lote en Bóveda (NO PIECES, NO SALE PRICE)
+  // Modal: Nuevo / Editar Lote en Bóveda (NO PIECES, NO SALE PRICE)
+  populateItemCategorySelect(selectedSlug = '') {
+    const catSelect = document.getElementById('item-cat-input');
+    if (!catSelect) return;
+    if (this.categories && this.categories.length > 0) {
+      catSelect.innerHTML = this.categories.map(c =>
+        `<option value="${escapeHTML(c.slug)}">${escapeHTML(c.badgeText || c.name)}</option>`
+      ).join('');
+      if (selectedSlug && !this.categories.some(c => c.slug === selectedSlug)) {
+        catSelect.innerHTML += `<option value="${escapeHTML(selectedSlug)}">${escapeHTML(selectedSlug)}</option>`;
+      }
+    }
+    if (selectedSlug) catSelect.value = selectedSlug;
+  },
+
   openNewItemModal() {
     document.getElementById('form-new-item')?.reset();
+    const editIdEl = document.getElementById('item-edit-id');
+    if (editIdEl) editIdEl.value = '';
+    const titleEl = document.getElementById('modal-item-title');
+    if (titleEl) titleEl.innerText = 'Ingreso de Lote de Oro a Bóveda';
+    const btnEl = document.getElementById('btn-submit-item');
+    if (btnEl) btnEl.innerText = 'Guardar Lote en Bóveda';
     this.populateSubcategorySelects();
+    this.populateItemCategorySelect();
     const catSelect = document.getElementById('item-cat-input');
-    if (catSelect && this.categories && this.categories.length > 0) {
-      catSelect.innerHTML = this.categories.map(c => 
-        `<option value="${c.slug}">${c.badgeText || c.name}</option>`
-      ).join('');
-    }
     if (catSelect) {
       catSelect.onchange = (e) => {
+        if (document.getElementById('item-edit-id')?.value) return;
         const costInput = document.getElementById('item-cost-input');
         if (costInput) {
           costInput.value = e.target.value === 'italiano' 
@@ -3240,38 +3608,81 @@ const App = {
     this.openModal('modal-new-item');
   },
 
+  openEditItemModal(itemId) {
+    const item = (this.items || []).find(i => i.id === itemId);
+    if (!item) return;
+    document.getElementById('form-new-item')?.reset();
+    document.getElementById('item-edit-id').value = item.id;
+    const titleEl = document.getElementById('modal-item-title');
+    if (titleEl) titleEl.innerText = `Editar Lote: ${item.code || item.name}`;
+    const btnEl = document.getElementById('btn-submit-item');
+    if (btnEl) btnEl.innerText = 'Actualizar Lote';
+
+    this.populateItemCategorySelect(item.category || '');
+    const subList = this.getSubcategoriesList();
+    this.populateSubcategorySelects({ 'item-subcat-input': item.subcategory || '' });
+    const subSelect = document.getElementById('item-subcat-input');
+    if (subSelect && item.subcategory && !subList.some(s => s.name === item.subcategory)) {
+      subSelect.innerHTML += `<option value="${escapeHTML(item.subcategory)}">${escapeHTML(item.subcategory)}</option>`;
+      subSelect.value = item.subcategory;
+    }
+
+    document.getElementById('item-code-input').value = item.code || '';
+    document.getElementById('item-name-input').value = item.name || '';
+    document.getElementById('item-origin-input').value = item.origin || '';
+    document.getElementById('item-weight-input').value = Number(item.weightGrams) || 0;
+    document.getElementById('item-cost-input').value = Number(item.costPerGram) || 0;
+    const descEl = document.getElementById('item-desc-input');
+    if (descEl) descEl.value = item.description || '';
+
+    const catSelect = document.getElementById('item-cat-input');
+    if (catSelect) catSelect.onchange = null;
+    this.openModal('modal-new-item');
+  },
+
   async submitNewItem() {
-    const code = document.getElementById('item-code-input').value;
-    const name = document.getElementById('item-name-input').value;
+    const editId = document.getElementById('item-edit-id')?.value;
+    const code = document.getElementById('item-code-input').value.trim();
+    const name = document.getElementById('item-name-input').value.trim();
     const category = document.getElementById('item-cat-input').value;
     const subcategory = document.getElementById('item-subcat-input').value;
-    const weightGrams = parseFloat(document.getElementById('item-weight-input').value) || 0;
-    const costPerGram = parseFloat(document.getElementById('item-cost-input').value) || 0;
-    const origin = document.getElementById('item-origin-input').value;
+    const weightGrams = parseFloat(document.getElementById('item-weight-input').value);
+    const costPerGram = parseFloat(document.getElementById('item-cost-input').value);
+    const origin = document.getElementById('item-origin-input').value.trim();
+    const description = document.getElementById('item-desc-input')?.value.trim();
 
-    if (!name || weightGrams <= 0) {
-      alert('Ingresa una descripción y un gramaje válido mayor a cero.');
+    if (!name || !Number.isFinite(weightGrams) || (editId ? weightGrams < 0 : weightGrams <= 0)) {
+      alert('Ingresa una descripción y un gramaje válido.');
+      return;
+    }
+    if (!Number.isFinite(costPerGram) || costPerGram < 0) {
+      alert('Ingresa un costo por gramo válido (mayor o igual a cero).');
       return;
     }
 
+    const payload = { code, name, category, subcategory, weightGrams, costPerGram, origin };
+    if (description !== undefined) payload.description = description;
+
     try {
-      const res = await this.apiFetch('/api/items', {
-        method: 'POST',
+      const res = await this.apiFetch(editId ? `/api/items/${editId}` : '/api/items', {
+        method: editId ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          code, name, category, subcategory, weightGrams, costPerGram, origin
-        })
+        body: JSON.stringify(payload)
       }).then(r => r.json());
 
       if (res.success) {
-        alert(`¡Lote ${res.item.name} de ${res.item.weightGrams}g ingresado exitosamente!`);
+        alert(editId
+          ? `¡Lote ${res.item.name} actualizado correctamente!`
+          : `¡Lote ${res.item.name} de ${res.item.weightGrams}g ingresado exitosamente!`);
         this.closeAllModals();
         await this.refreshAllData();
-        this.renderInventory();
+        this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo guardar el lote.'));
       }
     } catch (err) {
       console.error(err);
-      alert('Error al guardar el nuevo lote.');
+      alert('Error al guardar el lote.');
     }
   },
 

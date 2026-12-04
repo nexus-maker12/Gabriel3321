@@ -21,8 +21,12 @@ const PuroDeliverySchema = new mongoose.Schema({
   grams24k: { type: Number, default: 0 },
   grams24kUsed: { type: Number, default: 0 },
   grams18kReceived: { type: Number, default: 0 },
+  category: { type: String, default: '' },
+  manoDeObraRate: { type: Number, default: 0 },
+  manoDeObraTotal: { type: Number, default: 0 },
   manoDeObraPaid: { type: Number, default: 0 },
   costAtDelivery: { type: Number, default: 0 },
+  itemCreatedId: { type: String, default: '' },
   notes: { type: String, default: '' }
 }, { _id: false });
 

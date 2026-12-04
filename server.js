@@ -751,6 +751,41 @@ app.put('/api/rates', asyncRoute(async (req,res) => {
   });
 }));
 
+const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
+
+function findLinkedReceiptItem(db, delivery) {
+  const items = db.items || [];
+  if (delivery.itemCreatedId) {
+    const byId = items.find(i => i.id === delivery.itemCreatedId);
+    if (byId) return byId;
+  }
+  const g24 = Number(delivery.grams24kUsed) || 0;
+  const g18 = Number(delivery.grams18kReceived) || 0;
+  const prefix = `Recibido de ${delivery.supplierName || ''}.`;
+  const metalToken = `Metal 24K utilizado: ${g24}g.`;
+  const dDate = delivery.date ? String(delivery.date).slice(0, 10) : '';
+  const candidates = items.filter(i =>
+    typeof i.description === 'string' &&
+    i.description.includes(prefix) &&
+    i.description.includes(metalToken) &&
+    (!dDate || i.dateAdded === dDate || Math.abs(Number(i.weightGrams) - g18) < 1e-6)
+  );
+  if (candidates.length === 1) return candidates[0];
+  return candidates.find(i => Math.abs(Number(i.weightGrams) - g18) < 1e-6) || candidates[0] || null;
+}
+
+function extractDeliveryMoRate(delivery, linkedItem, supplier) {
+  if (Number(delivery.manoDeObraRate) > 0) return Number(delivery.manoDeObraRate);
+  if (linkedItem && typeof linkedItem.description === 'string') {
+    const match = linkedItem.description.match(/Mano de obra:\s*\$([\d.,]+)\/g/i);
+    if (match) {
+      const parsed = Number(match[1].replace(/[^\d]/g, ''));
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+  }
+  return Number(supplier?.manoDeObraPerGram) || 0;
+}
+
 // 3. Puro 24K Ledger & Maquila (Entregas y Recepciones con Talleres)
 app.get('/api/puro', (req, res) => {
   const db = readDB();
@@ -930,6 +965,240 @@ app.post('/api/puro/receive', asyncRoute(async (req,res) => {
 
   await writeDB(db);
   res.status(201).json({ success: true, item: newItem, delivery: deliveryRecord, supplier });
+}));
+
+app.put('/api/puro/purchase/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
+  const idx = (db.puro24k.purchases || []).findIndex(p => p.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: 'Compra de oro puro no encontrada.' });
+
+  const existing = db.puro24k.purchases[idx];
+  const grams = domain.grams(req.body.grams ?? existing.grams, 'Peso comprado');
+  const costPerGram = domain.number(req.body.costPerGram ?? existing.costPerGram, 'Costo por gramo', { positive: true });
+  const totalCost = (req.body.totalCost !== undefined && req.body.totalCost !== '' && Number(req.body.totalCost) > 0)
+    ? domain.money(domain.number(req.body.totalCost, 'Total factura', { positive: true }))
+    : domain.money(grams * costPerGram);
+
+  const deltaGrams = round2(grams - (Number(existing.grams) || 0));
+  const newStock = round2((Number(db.puro24k.stockGrams) || 0) + deltaGrams);
+  if (newStock < -1e-8) {
+    domain.fail('El nuevo gramaje dejaría el stock de puro 24K en bóveda negativo.');
+  }
+
+  const supplierId = req.body.supplierId !== undefined ? String(req.body.supplierId || '') : (existing.supplierId || '');
+  const supplier = supplierId ? db.suppliers.find(s => s.id === supplierId) : null;
+  const supplierName = supplier
+    ? supplier.name
+    : (req.body.supplierName !== undefined ? domain.text(req.body.supplierName, 'Proveedor', { fallback: 'Proveedor de Oro Fino' }) || 'Proveedor de Oro Fino' : (existing.supplierName || 'Proveedor de Oro Fino'));
+
+  db.puro24k.stockGrams = Math.max(0, newStock);
+  db.puro24k.purchases[idx] = {
+    ...existing,
+    supplierId,
+    supplierName,
+    grams,
+    costPerGram,
+    totalCost,
+    invoiceRef: req.body.invoiceRef !== undefined ? (domain.text(req.body.invoiceRef, 'Referencia') || 'S/N') : (existing.invoiceRef || 'S/N'),
+    notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
+  };
+
+  await writeDB(db);
+  const averages = calculateAverages(db);
+  res.json({
+    success: true,
+    purchase: db.puro24k.purchases[idx],
+    newPuroStock: db.puro24k.stockGrams,
+    newAverageCost: averages.promedioPuro24k
+  });
+}));
+
+app.delete('/api/puro/purchase/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
+  const target = (db.puro24k.purchases || []).find(p => p.id === req.params.id);
+  if (!target) return res.status(404).json({ success: false, message: 'Compra de oro puro no encontrada.' });
+
+  const newStock = round2((Number(db.puro24k.stockGrams) || 0) - (Number(target.grams) || 0));
+  if (newStock < -1e-8) {
+    domain.fail('No se puede reversar esta compra porque parte del oro ya fue entregado a talleres.');
+  }
+
+  db.puro24k.stockGrams = Math.max(0, newStock);
+  db.puro24k.purchases = db.puro24k.purchases.filter(p => p.id !== req.params.id);
+
+  await writeDB(db);
+  const averages = calculateAverages(db);
+  res.json({
+    success: true,
+    newPuroStock: db.puro24k.stockGrams,
+    newAverageCost: averages.promedioPuro24k,
+    message: `Compra de ${Number(target.grams || 0).toFixed(2)} g reversada correctamente.`
+  });
+}));
+
+app.put('/api/puro/delivery/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
+  const idx = (db.puro24k.deliveries || []).findIndex(d => d.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: 'Operación de maquila no encontrada.' });
+
+  const existing = db.puro24k.deliveries[idx];
+
+  if (existing.type === 'entrega_puro') {
+    const oldGrams = Number(existing.grams24k) || 0;
+    const newGrams = domain.grams(req.body.grams24k ?? oldGrams, 'Peso entregado');
+    const newSupplierId = req.body.supplierId ?? existing.supplierId;
+    const oldSupplier = db.suppliers.find(s => s.id === existing.supplierId);
+    const newSupplier = db.suppliers.find(s => s.id === newSupplierId);
+    if (!newSupplier) return res.status(404).json({ success: false, message: 'Proveedor / Taller no encontrado.' });
+
+    if (oldSupplier && oldSupplier.id === newSupplier.id) {
+      const delta = round2(newGrams - oldGrams);
+      const vaultAfter = round2((Number(db.puro24k.stockGrams) || 0) - delta);
+      const handsAfter = round2((Number(newSupplier.puroInHandsGrams) || 0) + delta);
+      if (vaultAfter < -1e-8) domain.fail(`Stock insuficiente de Puro 24K en bóveda (${db.puro24k.stockGrams}g disponible).`);
+      if (handsAfter < -1e-8) domain.fail('No se puede reducir la entrega porque el taller ya consumió ese metal.');
+      db.puro24k.stockGrams = Math.max(0, vaultAfter);
+      newSupplier.puroInHandsGrams = Math.max(0, handsAfter);
+    } else {
+      if (oldSupplier) {
+        const oldHandsAfter = round2((Number(oldSupplier.puroInHandsGrams) || 0) - oldGrams);
+        if (oldHandsAfter < -1e-8) domain.fail('No se puede cambiar el taller porque el taller anterior ya consumió parte de ese oro.');
+        oldSupplier.puroInHandsGrams = Math.max(0, oldHandsAfter);
+      }
+      const vaultAfter = round2((Number(db.puro24k.stockGrams) || 0) + (oldSupplier ? oldGrams : 0) - newGrams);
+      if (vaultAfter < -1e-8) domain.fail(`Stock insuficiente de Puro 24K en bóveda (${db.puro24k.stockGrams}g disponible).`);
+      db.puro24k.stockGrams = Math.max(0, vaultAfter);
+      newSupplier.puroInHandsGrams = round2((Number(newSupplier.puroInHandsGrams) || 0) + newGrams);
+    }
+
+    const costAtDelivery = req.body.costAtDelivery !== undefined
+      ? domain.number(req.body.costAtDelivery, 'Costo de entrega', { min: 0 })
+      : (Number(existing.costAtDelivery) || 0);
+
+    db.puro24k.deliveries[idx] = {
+      ...existing,
+      supplierId: newSupplier.id,
+      supplierName: newSupplier.name,
+      grams24k: newGrams,
+      costAtDelivery,
+      notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
+    };
+
+    await writeDB(db);
+    return res.json({ success: true, delivery: db.puro24k.deliveries[idx], supplier: newSupplier });
+  }
+
+  // recepcion_prenda
+  const supplier = db.suppliers.find(s => s.id === existing.supplierId);
+  if (!supplier) return res.status(404).json({ success: false, message: 'Proveedor / Taller no encontrado.' });
+  const linkedItem = findLinkedReceiptItem(db, existing);
+  const oldG18 = Number(existing.grams18kReceived) || 0;
+  const oldG24 = Number(existing.grams24kUsed) || 0;
+  const oldMoRate = extractDeliveryMoRate(existing, linkedItem, supplier);
+  const oldMoTotal = Number(existing.manoDeObraTotal) > 0 ? Number(existing.manoDeObraTotal) : domain.money(oldG18 * oldMoRate);
+
+  const newG18 = domain.grams(req.body.grams18kReceived ?? oldG18, 'Peso recibido');
+  const newG24 = domain.grams(req.body.grams24kUsed ?? oldG24, 'Puro consumido', true);
+  const newMoRate = domain.number(req.body.manoDeObraRate, 'Mano de obra', { min: 0, fallback: oldMoRate });
+
+  const delta24 = round2(newG24 - oldG24);
+  const handsAfter = round2((Number(supplier.puroInHandsGrams) || 0) - delta24);
+  if (handsAfter < -1e-8) {
+    domain.fail('El puro consumido supera el metal disponible en este taller.');
+  }
+
+  let newItemWeight = null;
+  if (linkedItem) {
+    newItemWeight = round2((Number(linkedItem.weightGrams) || 0) + round2(newG18 - oldG18));
+    if (newItemWeight < -1e-8) {
+      domain.fail('El lote vinculado ya fue parcialmente despachado y no puede reducirse por debajo de lo vendido.');
+    }
+  }
+
+  supplier.puroInHandsGrams = Math.max(0, handsAfter);
+  const newMoTotal = domain.money(newG18 * newMoRate);
+  const deltaMo = newMoTotal - oldMoTotal;
+  supplier.balanceManoDeObra = Math.max(0, (Number(supplier.balanceManoDeObra) || 0) + deltaMo);
+  supplier.balanceDuePesos = Math.max(supplier.balanceManoDeObra, (Number(supplier.balanceDuePesos) || 0) + deltaMo);
+
+  const newCategory = req.body.category !== undefined ? (domain.text(req.body.category, 'Categoría') || existing.category || 'nacional') : (existing.category || linkedItem?.category || 'nacional');
+  if (linkedItem) {
+    const averages = calculateAverages(db);
+    const metalCostPerGram18k = newG24 > 0
+      ? Math.round((newG24 * averages.promedioPuro24k) / newG18)
+      : Math.round(averages.promedioPuro24k * 0.75);
+    linkedItem.weightGrams = Math.max(0, newItemWeight);
+    linkedItem.costPerGram = metalCostPerGram18k + newMoRate;
+    linkedItem.category = newCategory;
+    if (req.body.subcategory !== undefined && String(req.body.subcategory).trim()) {
+      linkedItem.subcategory = domain.text(req.body.subcategory, 'Subcategoría');
+    }
+    if (req.body.name !== undefined && String(req.body.name).trim()) {
+      linkedItem.name = domain.text(req.body.name, 'Descripción del lote');
+    }
+    linkedItem.description = `Recibido de ${supplier.name}. Mano de obra: $${newMoRate.toLocaleString('es-CO')}/g. Metal 24K utilizado: ${newG24}g.`;
+  }
+
+  db.puro24k.deliveries[idx] = {
+    ...existing,
+    grams24kUsed: newG24,
+    grams18kReceived: newG18,
+    category: newCategory,
+    manoDeObraRate: newMoRate,
+    manoDeObraTotal: newMoTotal,
+    itemCreatedId: linkedItem ? linkedItem.id : (existing.itemCreatedId || ''),
+    notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : `Recibido lote terminado de ${newG18}g`
+  };
+
+  await writeDB(db);
+  res.json({ success: true, delivery: db.puro24k.deliveries[idx], supplier, item: linkedItem });
+}));
+
+app.delete('/api/puro/delivery/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
+  const target = (db.puro24k.deliveries || []).find(d => d.id === req.params.id);
+  if (!target) return res.status(404).json({ success: false, message: 'Operación de maquila no encontrada.' });
+
+  const supplier = db.suppliers.find(s => s.id === target.supplierId);
+
+  if (target.type === 'entrega_puro') {
+    const g24 = Number(target.grams24k) || 0;
+    if (supplier) {
+      const handsAfter = round2((Number(supplier.puroInHandsGrams) || 0) - g24);
+      if (handsAfter < -1e-8) {
+        domain.fail('No se puede reversar esta entrega porque el taller ya consumió parte de ese oro puro.');
+      }
+      supplier.puroInHandsGrams = Math.max(0, handsAfter);
+    }
+    db.puro24k.stockGrams = round2((Number(db.puro24k.stockGrams) || 0) + g24);
+  } else {
+    const linkedItem = findLinkedReceiptItem(db, target);
+    if (linkedItem) {
+      const hasOrders = (db.orders || []).some(o => (o.items || []).some(line => line.itemId === linkedItem.id));
+      if (hasOrders) {
+        domain.fail('No se puede reversar esta recepción porque el lote ya tiene despachos asociados.');
+      }
+      db.items = db.items.filter(i => i.id !== linkedItem.id);
+    }
+
+    if (supplier) {
+      const g24Used = Number(target.grams24kUsed) || 0;
+      const g18 = Number(target.grams18kReceived) || 0;
+      const moRate = extractDeliveryMoRate(target, linkedItem, supplier);
+      const oldMoTotal = Number(target.manoDeObraTotal) > 0 ? Number(target.manoDeObraTotal) : domain.money(g18 * moRate);
+      supplier.puroInHandsGrams = round2((Number(supplier.puroInHandsGrams) || 0) + g24Used);
+      supplier.balanceManoDeObra = Math.max(0, (Number(supplier.balanceManoDeObra) || 0) - oldMoTotal);
+      supplier.balanceDuePesos = Math.max(supplier.balanceManoDeObra, (Number(supplier.balanceDuePesos) || 0) - oldMoTotal);
+    }
+  }
+
+  db.puro24k.deliveries = db.puro24k.deliveries.filter(d => d.id !== req.params.id);
+  await writeDB(db);
+  res.json({ success: true, message: 'Operación de maquila reversada correctamente.' });
 }));
 
 // 4. Items (Prendas y Lotes por gramo - SIN conteo de piezas y SIN precio fijo de venta)
@@ -1305,6 +1574,26 @@ app.put('/api/clients/:id', asyncRoute(async (req,res) => {
   res.json({ success: true, client: db.clients[idx], message: 'Joyería actualizada correctamente' });
 }));
 
+app.put('/api/clients/:id/balance', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const idx = db.clients.findIndex(c => c.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: 'Joyería no encontrada' });
+
+  const cl = db.clients[idx];
+  const currentDebtPesos = domain.money(domain.number(req.body.currentDebtPesos ?? cl.currentDebtPesos ?? 0, 'Saldo en pesos', { min: 0 }));
+  const averages = calculateAverages(db);
+  const currentDebtGrams = (req.body.currentDebtGrams !== undefined && req.body.currentDebtGrams !== '')
+    ? round2(domain.number(req.body.currentDebtGrams, 'Saldo en gramos', { min: 0 }))
+    : (averages.promedioNacional > 0 ? round2(currentDebtPesos / averages.promedioNacional) : 0);
+
+  cl.currentDebtPesos = currentDebtPesos;
+  cl.currentDebtGrams = currentDebtGrams;
+  domain.refreshOrderBalances(db, cl.id);
+
+  await writeDB(db);
+  res.json({ success: true, client: cl, message: 'Saldo de la joyería actualizado correctamente.' });
+}));
+
 app.delete('/api/clients/:id', asyncRoute(async (req,res) => {
   const db = await getDB();
   const client = db.clients.find(c => c.id === req.params.id);
@@ -1372,6 +1661,38 @@ app.put('/api/suppliers/:id', asyncRoute(async (req,res) => {
   };
   await writeDB(db);
   res.json({ success: true, supplier: db.suppliers[idx], message: 'Proveedor actualizado correctamente' });
+}));
+
+app.put('/api/suppliers/:id/balance', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const idx = db.suppliers.findIndex(s => s.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ success: false, message: 'Proveedor no encontrado' });
+
+  const sup = db.suppliers[idx];
+  const oldMo = Number(sup.balanceManoDeObra) || 0;
+  const oldDue = domain.supplierDebt(sup);
+  const otherDue = Math.max(0, oldDue - oldMo);
+
+  const puroInHandsGrams = domain.own(req.body, 'puroInHandsGrams')
+    ? round2(domain.number(req.body.puroInHandsGrams, 'Oro puro en poder', { min: 0 }))
+    : (Number(sup.puroInHandsGrams) || 0);
+  const balanceManoDeObra = domain.own(req.body, 'balanceManoDeObra')
+    ? domain.money(domain.number(req.body.balanceManoDeObra, 'Saldo mano de obra', { min: 0 }))
+    : oldMo;
+  const balanceDuePesos = domain.own(req.body, 'balanceDuePesos')
+    ? Math.max(balanceManoDeObra, domain.money(domain.number(req.body.balanceDuePesos, 'Saldo total CxP', { min: 0 })))
+    : Math.max(0, otherDue + balanceManoDeObra);
+  const balanceDueGrams = domain.own(req.body, 'balanceDueGrams')
+    ? round2(domain.number(req.body.balanceDueGrams, 'Saldo en gramos', { min: 0 }))
+    : (Number(sup.balanceDueGrams) || 0);
+
+  sup.puroInHandsGrams = puroInHandsGrams;
+  sup.balanceManoDeObra = balanceManoDeObra;
+  sup.balanceDuePesos = balanceDuePesos;
+  sup.balanceDueGrams = balanceDueGrams;
+
+  await writeDB(db);
+  res.json({ success: true, supplier: sup, message: 'Saldos del proveedor / taller actualizados correctamente.' });
 }));
 
 app.delete('/api/suppliers/:id', asyncRoute(async (req,res) => {
