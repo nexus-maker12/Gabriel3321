@@ -304,4 +304,39 @@ test('Permite editar saldos de clientes y proveedores mediante endpoints dedicad
   assert.equal(balSup.data.supplier.balanceManoDeObra,4000);
   assert.equal(balSup.data.supplier.balanceDuePesos,5500);
   assert.equal(balSup.data.supplier.balanceDueGrams,1.2);
+  const lowered=await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceDuePesos:2000});
+  assert.equal(lowered.status,200);
+  assert.equal(lowered.data.supplier.balanceDuePesos,2000);
+  assert.equal(lowered.data.supplier.balanceManoDeObra,2000);
+  assert.equal((await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceManoDeObra:5000,balanceDuePesos:3000})).status,400);
+});
+test('Conserva casos borde en compras de puro, recepciones con M.O. cero y edición sin vaciar requeridos',async()=>{
+  const sup=await createSupplier();
+  const pur=await api('/api/puro/purchase','POST',{grams:10,costPerGram:300,totalCost:3050,supplierId:sup.id});
+  assert.equal(pur.status,201);
+  assert.equal(pur.data.purchase.totalCost,3050);
+  const clearedSup=await api('/api/puro/purchase/'+pur.data.purchase.id,'PUT',{grams:10,costPerGram:300,supplierId:''});
+  assert.equal(clearedSup.status,200);
+  assert.equal(clearedSup.data.purchase.supplierName,'Proveedor de Oro Fino');
+
+  await api('/api/puro/deliver','POST',{supplierId:sup.id,grams24k:10});
+  await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceManoDeObra:1000,balanceDuePesos:1000});
+  const recZero=await api('/api/puro/receive','POST',{supplierId:sup.id,grams18kReceived:5,grams24kUsed:4,manoDeObraRate:0});
+  assert.equal(recZero.status,201);
+  const revZero=await api('/api/puro/delivery/'+recZero.data.delivery.id,'DELETE');
+  assert.equal(revZero.status,200);
+  const supAfter=(await api('/api/suppliers')).data.suppliers.find(s=>s.id===sup.id);
+  assert.equal(supAfter.balanceManoDeObra,1000);
+
+  const item=await createItem();
+  const edItem=await api('/api/items/'+item.id,'PUT',{code:'',name:''});
+  assert.equal(edItem.status,200);
+  assert.equal(edItem.data.item.code,item.code);
+  assert.equal(edItem.data.item.name,item.name);
+
+  const client=await createClient();
+  const edCli=await api('/api/clients/'+client.id,'PUT',{name:'',tradeName:''});
+  assert.equal(edCli.status,200);
+  assert.equal(edCli.data.client.name,client.name);
+  assert.equal(edCli.data.client.tradeName,client.tradeName);
 });

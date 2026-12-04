@@ -775,6 +775,9 @@ function findLinkedReceiptItem(db, delivery) {
 }
 
 function extractDeliveryMoRate(delivery, linkedItem, supplier) {
+  if (delivery.itemCreatedId && delivery.manoDeObraRate !== undefined) {
+    return Number(delivery.manoDeObraRate) || 0;
+  }
   if (Number(delivery.manoDeObraRate) > 0) return Number(delivery.manoDeObraRate);
   if (linkedItem && typeof linkedItem.description === 'string') {
     const match = linkedItem.description.match(/Mano de obra:\s*\$([\d.,]+)\/g/i);
@@ -812,6 +815,10 @@ app.post('/api/puro/purchase', asyncRoute(async (req,res) => {
     return res.status(400).json({ success: false, message: 'Gramaje y costo por gramo deben ser mayores a cero.' });
   }
 
+  const totalCost = (req.body.totalCost !== undefined && req.body.totalCost !== '' && Number(req.body.totalCost) > 0)
+    ? domain.money(domain.number(req.body.totalCost, 'Total factura', { positive: true }))
+    : domain.money(grams * costPerGram);
+
   const purchase = {
     id: 'pur-comp-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     date: new Date().toISOString(),
@@ -819,7 +826,7 @@ app.post('/api/puro/purchase', asyncRoute(async (req,res) => {
     supplierName,
     grams,
     costPerGram,
-    totalCost: domain.money(grams * costPerGram),
+    totalCost,
     invoiceRef: req.body.invoiceRef || 'S/N',
     notes: req.body.notes || 'Compra de granalla 24k pura'
   };
@@ -988,9 +995,16 @@ app.put('/api/puro/purchase/:id', asyncRoute(async (req, res) => {
 
   const supplierId = req.body.supplierId !== undefined ? String(req.body.supplierId || '') : (existing.supplierId || '');
   const supplier = supplierId ? db.suppliers.find(s => s.id === supplierId) : null;
-  const supplierName = supplier
-    ? supplier.name
-    : (req.body.supplierName !== undefined ? domain.text(req.body.supplierName, 'Proveedor', { fallback: 'Proveedor de Oro Fino' }) || 'Proveedor de Oro Fino' : (existing.supplierName || 'Proveedor de Oro Fino'));
+  let supplierName;
+  if (supplier) {
+    supplierName = supplier.name;
+  } else if (req.body.supplierName !== undefined && String(req.body.supplierName).trim()) {
+    supplierName = domain.text(req.body.supplierName, 'Proveedor', { fallback: 'Proveedor de Oro Fino' });
+  } else if (req.body.supplierId !== undefined && supplierId === '' && existing.supplierId) {
+    supplierName = 'Proveedor de Oro Fino';
+  } else {
+    supplierName = existing.supplierName || 'Proveedor de Oro Fino';
+  }
 
   db.puro24k.stockGrams = Math.max(0, newStock);
   db.puro24k.purchases[idx] = {
@@ -1260,11 +1274,15 @@ app.put('/api/items/:id', asyncRoute(async (req,res) => {
   }
 
   const it = db.items[idx];
-  if(req.body.code && db.items.some(item=>item.id!==it.id&&item.code===req.body.code)) domain.fail('Ya existe otro lote con ese código.');
+  const nextCode = req.body.code !== undefined ? (String(req.body.code).trim() || it.code) : it.code;
+  const nextName = req.body.name !== undefined ? (String(req.body.name).trim() || it.name) : it.name;
+  if(nextCode && db.items.some(item=>item.id!==it.id&&item.code===nextCode)) domain.fail('Ya existe otro lote con ese código.');
   db.items[idx] = {
     ...it,
     ...req.body,
     id: it.id,
+    code: nextCode,
+    name: nextName,
     weightGrams: isNaN(Number(req.body.weightGrams)) ? it.weightGrams : Math.max(0, Number(req.body.weightGrams)),
     costPerGram: isNaN(Number(req.body.costPerGram)) ? it.costPerGram : Math.max(0, Number(req.body.costPerGram))
   };
@@ -1563,8 +1581,8 @@ app.put('/api/clients/:id', asyncRoute(async (req,res) => {
     ...cl,
     ...req.body,
     id: cl.id,
-    name: req.body.name !== undefined ? req.body.name.trim() : cl.name,
-    tradeName: req.body.tradeName !== undefined ? req.body.tradeName.trim() : cl.tradeName,
+    name: req.body.name !== undefined ? (req.body.name.trim() || cl.name) : cl.name,
+    tradeName: req.body.tradeName !== undefined ? (req.body.tradeName.trim() || cl.tradeName) : cl.tradeName,
     creditLimitPesos: isNaN(Number(req.body.creditLimitPesos)) ? cl.creditLimitPesos : Math.max(0, Number(req.body.creditLimitPesos)),
     creditLimitGrams: isNaN(Number(req.body.creditLimitGrams)) ? cl.creditLimitGrams : Math.max(0, Number(req.body.creditLimitGrams)),
     currentDebtPesos: isNaN(Number(req.body.currentDebtPesos)) ? cl.currentDebtPesos : Math.max(0, Number(req.body.currentDebtPesos)),
@@ -1676,12 +1694,24 @@ app.put('/api/suppliers/:id/balance', asyncRoute(async (req, res) => {
   const puroInHandsGrams = domain.own(req.body, 'puroInHandsGrams')
     ? round2(domain.number(req.body.puroInHandsGrams, 'Oro puro en poder', { min: 0 }))
     : (Number(sup.puroInHandsGrams) || 0);
-  const balanceManoDeObra = domain.own(req.body, 'balanceManoDeObra')
+  const hasMo = domain.own(req.body, 'balanceManoDeObra');
+  const hasDue = domain.own(req.body, 'balanceDuePesos');
+  let balanceManoDeObra = hasMo
     ? domain.money(domain.number(req.body.balanceManoDeObra, 'Saldo mano de obra', { min: 0 }))
     : oldMo;
-  const balanceDuePesos = domain.own(req.body, 'balanceDuePesos')
-    ? Math.max(balanceManoDeObra, domain.money(domain.number(req.body.balanceDuePesos, 'Saldo total CxP', { min: 0 })))
-    : Math.max(0, otherDue + balanceManoDeObra);
+  let balanceDuePesos;
+  if (hasDue) {
+    const reqDue = domain.money(domain.number(req.body.balanceDuePesos, 'Saldo total CxP', { min: 0 }));
+    if (reqDue < balanceManoDeObra) {
+      if (hasMo && balanceManoDeObra > oldMo) {
+        domain.fail('El saldo total CxP no puede ser menor que el saldo de mano de obra.');
+      }
+      balanceManoDeObra = reqDue;
+    }
+    balanceDuePesos = reqDue;
+  } else {
+    balanceDuePesos = Math.max(0, otherDue + balanceManoDeObra);
+  }
   const balanceDueGrams = domain.own(req.body, 'balanceDueGrams')
     ? round2(domain.number(req.body.balanceDueGrams, 'Saldo en gramos', { min: 0 }))
     : (Number(sup.balanceDueGrams) || 0);

@@ -343,6 +343,17 @@ const App = {
     if (userId) userId.value = '';
     const passUserId = document.getElementById('change-pass-user-id');
     if (passUserId) passUserId.value = '';
+    for (const hiddenId of [
+      'compra-puro-edit-id',
+      'entrega-puro-edit-id',
+      'recep-edit-id',
+      'item-edit-id',
+      'edit-cli-bal-id',
+      'edit-sup-bal-id'
+    ]) {
+      const el = document.getElementById(hiddenId);
+      if (el) el.value = '';
+    }
   },
 
   resetJoyeriaForm() {
@@ -685,6 +696,35 @@ const App = {
     }).join('');
   },
 
+  getDeliveryLinkedItem(d) {
+    if (!d) return null;
+    if (d.itemCreatedId) {
+      const byId = (this.items || []).find(i => i.id === d.itemCreatedId);
+      if (byId) return byId;
+    }
+    return (this.items || []).find(i =>
+      typeof i.description === 'string' &&
+      i.description.includes(`Recibido de ${d.supplierName || ''}.`) &&
+      i.description.includes(`Metal 24K utilizado: ${Number(d.grams24kUsed) || 0}g.`)
+    ) || null;
+  },
+
+  getDeliveryMoRate(d) {
+    if (!d) return 0;
+    if (d.itemCreatedId && d.manoDeObraRate !== undefined) {
+      return Number(d.manoDeObraRate) || 0;
+    }
+    if (Number(d.manoDeObraRate) > 0) return Number(d.manoDeObraRate);
+    const linkedItem = this.getDeliveryLinkedItem(d);
+    const match = linkedItem?.description?.match(/Mano de obra:\s*\$([\d.,]+)\/g/i);
+    if (match) {
+      const parsed = Number(match[1].replace(/[^\d]/g, ''));
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
+    const sup = (this.suppliers || []).find(s => s.id === d.supplierId);
+    return Number(sup?.manoDeObraPerGram) || 0;
+  },
+
   // Oro Puro 24K & Maquila de Talleres View
   renderPuroMaquila() {
     const stockElem = document.getElementById('puro-boveda-stock');
@@ -755,7 +795,7 @@ const App = {
                 ${isEntrega ? `<span style="color: #f87171;">-${Number(d.grams24k || 0).toFixed(2)} g puro</span>` : `<span style="color: #34d399;">+${Number(d.grams18kReceived || 0).toFixed(2)} g 18K</span>`}
               </td>
               <td class="text-right mono">
-                ${isEntrega ? `Costo: $${Number(d.costAtDelivery || 0).toLocaleString('es-CO')}/g` : `Mano de obra: $${Number(d.manoDeObraRate || 0).toLocaleString('es-CO')}/g`}
+                ${isEntrega ? `Costo: $${Number(d.costAtDelivery || 0).toLocaleString('es-CO')}/g` : `Mano de obra: $${this.getDeliveryMoRate(d).toLocaleString('es-CO')}/g`}
               </td>
               <td style="font-size: 0.8rem; color: var(--text-muted);">${escapeHTML(d.notes || '')}</td>
               <td class="text-center" style="white-space: nowrap;">
@@ -1454,9 +1494,22 @@ const App = {
     const balSec = document.getElementById('newcli-balance-section');
     if (balSec) balSec.style.display = 'block';
     const debtPesosElem = document.getElementById('newcli-debt-pesos');
-    if (debtPesosElem) debtPesosElem.value = Number(client.currentDebtPesos) || 0;
     const debtGramsElem = document.getElementById('newcli-debt-grams');
-    if (debtGramsElem) debtGramsElem.value = Number(client.currentDebtGrams) || 0;
+    if (debtPesosElem) debtPesosElem.value = Number(client.currentDebtPesos) || 0;
+    if (debtGramsElem) {
+      debtGramsElem.value = Number(client.currentDebtGrams) || 0;
+      debtGramsElem.dataset.manual = '0';
+      debtGramsElem.oninput = () => { debtGramsElem.dataset.manual = '1'; };
+    }
+    if (debtPesosElem && debtGramsElem) {
+      debtPesosElem.oninput = () => {
+        if (debtGramsElem.dataset.manual !== '1') {
+          const avgNat = Number(this.averages?.promedioNacional) || 0;
+          const pesos = Number(debtPesosElem.value) || 0;
+          debtGramsElem.value = avgNat > 0 ? (pesos / avgNat).toFixed(2) : '0';
+        }
+      };
+    }
 
     const modal = document.getElementById('modal-new-client');
     if (modal) {
@@ -1492,19 +1545,22 @@ const App = {
         }).then(r => r.json());
         if (res.success) {
           const existing = this.clients.find(c => c.id === id);
-          const debtPesosRaw = document.getElementById('newcli-debt-pesos')?.value;
-          const debtGramsRaw = document.getElementById('newcli-debt-grams')?.value;
+          const debtPesosEl = document.getElementById('newcli-debt-pesos');
+          const debtGramsEl = document.getElementById('newcli-debt-grams');
+          const debtPesosRaw = debtPesosEl?.value;
+          const debtGramsRaw = debtGramsEl?.value;
           const nextPesos = debtPesosRaw === '' || debtPesosRaw === undefined ? (Number(existing?.currentDebtPesos) || 0) : Number(debtPesosRaw);
-          const nextGrams = debtGramsRaw === '' || debtGramsRaw === undefined ? '' : Number(debtGramsRaw);
+          const isManualGrams = debtGramsEl?.dataset?.manual === '1' && debtGramsRaw !== '' && debtGramsRaw !== undefined;
+          const nextGrams = isManualGrams ? Number(debtGramsRaw) : '';
           const pesosChanged = existing && nextPesos !== (Number(existing.currentDebtPesos) || 0);
-          const gramsChanged = existing && nextGrams !== '' && nextGrams !== (Number(existing.currentDebtGrams) || 0);
+          const gramsChanged = existing && isManualGrams && nextGrams !== (Number(existing.currentDebtGrams) || 0);
           if (pesosChanged || gramsChanged) {
             const balRes = await this.apiFetch(`/api/clients/${id}/balance`, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 currentDebtPesos: nextPesos,
-                ...(nextGrams !== '' ? { currentDebtGrams: nextGrams } : {})
+                ...(isManualGrams ? { currentDebtGrams: nextGrams } : {})
               })
             }).then(r => r.json());
             if (!balRes.success) {
@@ -1547,22 +1603,34 @@ const App = {
     document.getElementById('edit-cli-bal-id').value = client.id;
     const nameEl = document.getElementById('edit-cli-bal-name');
     if (nameEl) nameEl.innerText = client.tradeName || client.name;
-    document.getElementById('edit-cli-bal-pesos').value = Number(client.currentDebtPesos) || 0;
-    document.getElementById('edit-cli-bal-grams').value = Number(client.currentDebtGrams) || 0;
+    const pesosInput = document.getElementById('edit-cli-bal-pesos');
+    const gramsInput = document.getElementById('edit-cli-bal-grams');
+    pesosInput.value = Number(client.currentDebtPesos) || 0;
+    gramsInput.value = Number(client.currentDebtGrams) || 0;
+    gramsInput.dataset.manual = '0';
+    gramsInput.oninput = () => { gramsInput.dataset.manual = '1'; };
+    pesosInput.oninput = () => {
+      if (gramsInput.dataset.manual !== '1') {
+        const avgNat = Number(this.averages?.promedioNacional) || 0;
+        const pesos = Number(pesosInput.value) || 0;
+        gramsInput.value = avgNat > 0 ? (pesos / avgNat).toFixed(2) : '0';
+      }
+    };
     this.openModal('modal-edit-client-balance');
   },
 
   async submitClientBalance() {
     const id = document.getElementById('edit-cli-bal-id')?.value;
     const pesosRaw = document.getElementById('edit-cli-bal-pesos')?.value;
-    const gramsRaw = document.getElementById('edit-cli-bal-grams')?.value;
+    const gramsEl = document.getElementById('edit-cli-bal-grams');
+    const gramsRaw = gramsEl?.value;
     const currentDebtPesos = Number(pesosRaw);
     if (!id || !Number.isFinite(currentDebtPesos) || currentDebtPesos < 0) {
       alert('Ingresa un saldo en pesos válido (mayor o igual a cero).');
       return;
     }
     const payload = { currentDebtPesos };
-    if (gramsRaw !== undefined && gramsRaw !== '') {
+    if (gramsEl?.dataset?.manual === '1' && gramsRaw !== undefined && gramsRaw !== '') {
       const currentDebtGrams = Number(gramsRaw);
       if (!Number.isFinite(currentDebtGrams) || currentDebtGrams < 0) {
         alert('El equivalente en gramos debe ser mayor o igual a cero.');
@@ -1676,6 +1744,7 @@ const App = {
           </td>
           <td class="text-right mono" style="color: #f87171; font-weight: 700;">
             $${moBalance.toLocaleString('es-CO')}
+            ${debtPesos !== moBalance ? `<div style="font-size: 0.68rem; color: var(--text-dim); font-weight: 600;">CxP total: $${debtPesos.toLocaleString('es-CO')}</div>` : ''}
           </td>
           <td class="text-center" style="white-space: nowrap;">
             <div class="table-actions">
@@ -1698,6 +1767,24 @@ const App = {
     this.openModal('modal-new-supplier');
   },
 
+  bindSupplierBalanceSync(moEl, dueEl, initialSupplier) {
+    if (!moEl || !dueEl) return;
+    const baseMo = Number(initialSupplier?.balanceManoDeObra) || 0;
+    const baseDue = Math.max(Number(initialSupplier?.balanceDuePesos) || 0, baseMo);
+    const otherDue = Math.max(0, baseDue - baseMo);
+    moEl.oninput = () => {
+      const nextMo = Math.max(0, Number(moEl.value) || 0);
+      dueEl.value = Math.round(otherDue + nextMo);
+    };
+    dueEl.oninput = () => {
+      const nextDue = Math.max(0, Number(dueEl.value) || 0);
+      const currentMo = Math.max(0, Number(moEl.value) || 0);
+      if (nextDue < currentMo) {
+        moEl.value = Math.round(nextDue);
+      }
+    };
+  },
+
   openEditProveedorModal(id) {
     const sup = this.suppliers.find(s => s.id === id);
     if (!sup) return;
@@ -1711,7 +1798,7 @@ const App = {
     const catElem = document.getElementById('newsup-cat');
     if (catElem) catElem.value = sup.category || 'Taller Nacional / Vaciado';
     const moElem = document.getElementById('newsup-mo');
-    if (moElem) moElem.value = sup.manoDeObraPerGram || 0;
+    if (moElem) moElem.value = sup.manoDeObraPerGram ?? 0;
     const contactElem = document.getElementById('newsup-contact');
     if (contactElem) contactElem.value = sup.contact || '';
     const phoneElem = document.getElementById('newsup-phone');
@@ -1728,6 +1815,7 @@ const App = {
     if (duePesosElem) duePesosElem.value = Number(sup.balanceDuePesos) || 0;
     const dueGramsElem = document.getElementById('newsup-due-grams');
     if (dueGramsElem) dueGramsElem.value = Number(sup.balanceDueGrams) || 0;
+    this.bindSupplierBalanceSync(moBalElem, duePesosElem, sup);
 
     const modal = document.getElementById('modal-new-supplier');
     if (modal) {
@@ -1816,9 +1904,12 @@ const App = {
     const nameEl = document.getElementById('edit-sup-bal-name');
     if (nameEl) nameEl.innerText = sup.name;
     document.getElementById('edit-sup-bal-puro').value = Number(sup.puroInHandsGrams) || 0;
-    document.getElementById('edit-sup-bal-mo').value = Number(sup.balanceManoDeObra) || 0;
-    document.getElementById('edit-sup-bal-due-pesos').value = Number(sup.balanceDuePesos) || 0;
+    const moEl = document.getElementById('edit-sup-bal-mo');
+    const dueEl = document.getElementById('edit-sup-bal-due-pesos');
+    moEl.value = Number(sup.balanceManoDeObra) || 0;
+    dueEl.value = Number(sup.balanceDuePesos) || 0;
     document.getElementById('edit-sup-bal-due-grams').value = Number(sup.balanceDueGrams) || 0;
+    this.bindSupplierBalanceSync(moEl, dueEl, sup);
     this.openModal('modal-edit-supplier-balance');
   },
 
@@ -3153,10 +3244,20 @@ const App = {
       supSelect.innerHTML = `<option value="">-- Seleccionar Proveedor de Oro Puro --</option>` +
         this.suppliers.map(s => `<option value="${s.id}">${escapeHTML(s.name)} (${escapeHTML(s.category)})</option>`).join('');
     }
-    document.getElementById('compra-puro-grams').value = '';
-    document.getElementById('compra-puro-cost').value = Number(this.averages?.promedioPuro24k ?? 0);
+    const gramsEl = document.getElementById('compra-puro-grams');
+    const costEl = document.getElementById('compra-puro-cost');
     const totalEl = document.getElementById('compra-puro-total');
+    if (gramsEl) gramsEl.value = '';
+    if (costEl) costEl.value = Number(this.averages?.promedioPuro24k ?? 0);
     if (totalEl) totalEl.value = '';
+    const syncTotal = () => {
+      if (!gramsEl || !costEl || !totalEl) return;
+      const g = parseFloat(gramsEl.value) || 0;
+      const c = parseFloat(costEl.value) || 0;
+      totalEl.value = (g > 0 && c > 0) ? Math.round(g * c) : '';
+    };
+    if (gramsEl) gramsEl.oninput = syncTotal;
+    if (costEl) costEl.oninput = syncTotal;
     const refEl = document.getElementById('compra-puro-ref');
     if (refEl) refEl.value = '';
     const notesEl = document.getElementById('compra-puro-notes');
@@ -3341,7 +3442,7 @@ const App = {
       supSelect.onchange = () => {
         const sup = this.suppliers.find(s => s.id === supSelect.value);
         if (sup) {
-          document.getElementById('recep-mo-rate').value = sup.manoDeObraPerGram || 22000;
+          document.getElementById('recep-mo-rate').value = sup.manoDeObraPerGram ?? 22000;
           document.getElementById('recep-puro-available-hint').innerText = `Oro puro en poder de este taller: ${sup.puroInHandsGrams || 0} g`;
         }
       };
@@ -3381,14 +3482,11 @@ const App = {
     const supSelect = document.getElementById('recep-supplier-select');
     if (supSelect) supSelect.disabled = true;
 
-    const linkedItem = d.itemCreatedId
-      ? (this.items || []).find(i => i.id === d.itemCreatedId)
-      : (this.items || []).find(i => typeof i.description === 'string' && i.description.includes(`Recibido de ${d.supplierName || ''}.`) && i.description.includes(`Metal 24K utilizado: ${Number(d.grams24kUsed) || 0}g.`));
+    const linkedItem = this.getDeliveryLinkedItem(d);
 
     document.getElementById('recep-grams-18k').value = Number(d.grams18kReceived) || 0;
     document.getElementById('recep-puro-used').value = Number(d.grams24kUsed) || 0;
-    const moRate = Number(d.manoDeObraRate) || (linkedItem?.description?.match(/Mano de obra:\s*\$([\d.,]+)\/g/i)?.[1]?.replace(/[^\d]/g, '')) || 0;
-    document.getElementById('recep-mo-rate').value = moRate;
+    document.getElementById('recep-mo-rate').value = this.getDeliveryMoRate(d);
     this.populateRecepCategorySelect(d.category || linkedItem?.category || '');
     if (linkedItem?.subcategory) {
       this.populateSubcategorySelects({ 'recep-subcategory': linkedItem.subcategory });
