@@ -414,13 +414,15 @@ test('Reversa ventas (despachos) y pagos CxC/CxP desde Caja devolviendo inventar
   // Still cannot reverse order before reversing abono_cxc (credit 2500 > debt 1000)
   assert.equal((await api('/api/orders/'+orderId,'DELETE')).status,400);
 
-  // Reverse abono_cxc -> restores client debt to 2500 & recalculates order balance
+  // Reverse abono_cxc -> restores client debt to 2500, lastPaymentDate to null & recalculates order balance
+  assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===client.id).lastPaymentDate,dateKey());
   const avgNat=(await api('/api/stats')).data.stats.averages.promedioNacional;
   const revCxc=await api('/api/payments/'+payCxcId,'DELETE');
   assert.equal(revCxc.status,200);
   const cliMid=(await api('/api/clients')).data.clients.find(c=>c.id===client.id);
   assert.equal(cliMid.currentDebtPesos,2500);
   assert.equal(cliMid.currentDebtGrams,avgNat>0?Math.round(2500/avgNat*100)/100:0);
+  assert.equal(cliMid.lastPaymentDate,null);
   const ordMid=(await api('/api/orders')).data.orders.find(o=>o.id===orderId);
   assert.equal(ordMid.outstandingAmount,2500);
   assert.equal(ordMid.status,'Parcial');
@@ -437,4 +439,29 @@ test('Reversa ventas (despachos) y pagos CxC/CxP desde Caja devolviendo inventar
   assert.equal(await getRetal(),retalBefore);
   const ledgerAfter=(await api('/api/cuadre-caja')).data.items;
   assert.ok(!ledgerAfter.some(e=>e.sourceId===orderId||e.sourceId===payCxcId||e.sourceId===payCxpId));
+});
+
+test('Aisla permisos RBAC entre reversión CxC y CxP al usar DELETE /api/payments/:id',async()=>{
+  const roles=(await api('/api/roles')).data.roles;
+  const cajeroPerms=JSON.parse(JSON.stringify(roles.cajero.permissions));
+  for(const mod of Object.keys(cajeroPerms)){
+    cajeroPerms[mod]={canView:false,canEdit:false,canDelete:false,canExport:false};
+  }
+  cajeroPerms.cxc={canView:true,canEdit:true,canDelete:true,canExport:false};
+  assert.equal((await api('/api/roles','PUT',{roles:{cajero:{permissions:cajeroPerms}}})).status,200);
+
+  const uRes=await api('/api/users','POST',{name:'Solo CxC',username:'solocxc',role:'cajero',password:'SoloCxc-2026!'});
+  assert.equal(uRes.status,201);
+  const cxcToken=(await login('solocxc','SoloCxc-2026!')).data.token;
+
+  const client=await createClient(50000),item=await createItem(50,100),sup=await createSupplier();
+  await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceManoDeObra:1000,balanceDuePesos:1000});
+  await api('/api/orders','POST',orderBody(client,item,5,200));
+  const payCxc=await api('/api/payments','POST',{type:'abono_cxc',entityId:client.id,amountPesos:200});
+  const payCxp=await api('/api/payments','POST',{type:'pago_cxp',entityId:sup.id,amountPesos:200});
+  assert.equal(payCxc.status,201);
+  assert.equal(payCxp.status,201);
+
+  assert.equal((await api('/api/payments/'+payCxp.data.payment.id,'DELETE',undefined,cxcToken)).status,403);
+  assert.equal((await api('/api/payments/'+payCxc.data.payment.id,'DELETE',undefined,cxcToken)).status,200);
 });

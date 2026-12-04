@@ -1777,13 +1777,32 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
   }
 
   let restoredGrams = 0;
+  if (!Array.isArray(db.items)) db.items = [];
   (order.items || []).forEach(line => {
-    const item = (db.items || []).find(i => i.id === line.itemId);
+    const item = db.items.find(i => i.id === line.itemId);
     const qty = Number(line.weightGrams) || 0;
     if (item) {
       item.weightGrams = round2((Number(item.weightGrams) || 0) + qty);
+      restoredGrams += qty;
+    } else if (qty > 0) {
+      const baseCode = String(line.code || '').trim() || `REV-${Date.now().toString().slice(-5)}`;
+      const uniqueCode = db.items.some(i => i.code === baseCode) ? `${baseCode}-REV` : baseCode;
+      db.items.unshift({
+        id: line.itemId || ('item-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7)),
+        code: uniqueCode,
+        name: line.name || 'Lote Restaurado',
+        category: line.category || 'nacional',
+        subcategory: line.subcategory || 'Cadenas',
+        purity: '18K (750)',
+        origin: line.category === 'italiano' ? 'Vicenza, Italia' : 'Medellín, Colombia',
+        weightGrams: round2(qty),
+        costPerGram: Math.max(0, Number(line.costPerGram) || 0),
+        description: `Restaurado automáticamente al reversar ${order.remisionNumber || order.id}`,
+        status: 'activo',
+        dateAdded: domain.dateKey()
+      });
+      restoredGrams += qty;
     }
-    restoredGrams += qty;
   });
 
   if (client && creditAmount > 0) {
@@ -1842,6 +1861,10 @@ app.delete('/api/payments/:id', asyncRoute(async (req, res) => {
     if (client) {
       client.currentDebtPesos = domain.money((Number(client.currentDebtPesos) || 0) + totalCredited);
       client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
+      const remainingClientPayments = (db.payments || [])
+        .filter(p => p.type === 'abono_cxc' && p.entityId === client.id && !domain.isDispatchRetal(p))
+        .sort((a, b) => new Date(b.date) - new Date(a.date));
+      client.lastPaymentDate = remainingClientPayments.length ? domain.dateKey(remainingClientPayments[0].date) : null;
       domain.refreshOrderBalances(db, client.id);
     }
   } else if (payment.type === 'pago_cxp') {

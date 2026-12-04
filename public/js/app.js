@@ -4018,13 +4018,18 @@ const App = {
 
       const canReverse = (
         (item.sourceType === 'order' && (this.hasPermission('cuadre-caja', 'canDelete') || this.hasPermission('despacho', 'canDelete') || this.hasPermission('remisiones', 'canDelete'))) ||
-        (item.sourceType === 'payment' && (this.hasPermission('cuadre-caja', 'canDelete') || this.hasPermission('cxc', 'canDelete') || this.hasPermission('cxp', 'canDelete'))) ||
+        (item.sourceType === 'payment' && (
+          this.hasPermission('cuadre-caja', 'canDelete') ||
+          (item.entityType === 'cliente'
+            ? (this.hasPermission('cxc', 'canDelete') || this.hasPermission('cartera-clientes', 'canDelete'))
+            : this.hasPermission('cxp', 'canDelete'))
+        )) ||
         (item.sourceType === 'puro_purchase' && (this.hasPermission('cuadre-caja', 'canDelete') || this.hasPermission('puro', 'canDelete'))) ||
         (item.sourceType === 'cash_movement' && this.hasPermission('cuadre-caja', 'canDelete'))
       );
       const safeLedgerId = escapeHTML(item.id || '');
       const actionHtml = canReverse
-        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="App.reverseCuadreOperation('${safeLedgerId}')" title="Reversar Operación" style="color: #f87171;">Reversar</button>`
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-ledger-id="${safeLedgerId}" onclick="App.reverseCuadreOperation(this.dataset.ledgerId)" title="Reversar Operación" style="color: #f87171;">Reversar</button>`
         : '<span style="color: var(--text-dim);">—</span>';
 
       return `
@@ -4063,6 +4068,7 @@ const App = {
   },
 
   async reverseCuadreOperation(ledgerId) {
+    if (this._reversingCuadre) return;
     const entry = (this.cuadreData?.items || []).find(i => i.id === ledgerId);
     if (!entry || !entry.sourceType) {
       alert('No se pudo identificar el origen de este movimiento para reversar.');
@@ -4095,13 +4101,16 @@ const App = {
 
     if (!confirm(confirmMsg)) return;
 
+    this._reversingCuadre = true;
     try {
-      const res = await this.apiFetch(endpoint, { method: 'DELETE' }).then(r => r.json());
+      const response = await this.apiFetch(endpoint, { method: 'DELETE' });
+      const res = await response.json().catch(() => ({ success: false, message: `Error HTTP ${response.status}` }));
       if (!res.success) {
         alert('No se pudo reversar: ' + (res.message || 'Error inesperado'));
         return;
       }
       this.gastosData = null;
+      this.balanceGeneralData = null;
       await this.refreshAllData();
       await this.loadCuadreData();
       this.renderCuadreCaja();
@@ -4109,6 +4118,8 @@ const App = {
     } catch (e) {
       console.error('Error reversando operación de caja:', e);
       alert('Error al intentar reversar la operación.');
+    } finally {
+      this._reversingCuadre = false;
     }
   },
 
