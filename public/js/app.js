@@ -3996,7 +3996,7 @@ const App = {
     }
 
     if (list.length === 0) {
-      tableBody.innerHTML = `<tr><td colspan="9" class="text-center" style="padding: 40px; color: var(--text-dim);">No hay movimientos que coincidan con los filtros de búsqueda.</td></tr>`;
+      tableBody.innerHTML = `<tr><td colspan="10" class="text-center" style="padding: 40px; color: var(--text-dim);">No hay movimientos que coincidan con los filtros de búsqueda.</td></tr>`;
       return;
     }
 
@@ -4016,23 +4016,34 @@ const App = {
         timeStyle: 'short'
       });
 
+      const canReverse = (
+        (item.sourceType === 'order' && (this.hasPermission('cuadre-caja', 'canDelete') || this.hasPermission('despacho', 'canDelete') || this.hasPermission('remisiones', 'canDelete'))) ||
+        (item.sourceType === 'payment' && (this.hasPermission('cuadre-caja', 'canDelete') || this.hasPermission('cxc', 'canDelete') || this.hasPermission('cxp', 'canDelete'))) ||
+        (item.sourceType === 'puro_purchase' && (this.hasPermission('cuadre-caja', 'canDelete') || this.hasPermission('puro', 'canDelete'))) ||
+        (item.sourceType === 'cash_movement' && this.hasPermission('cuadre-caja', 'canDelete'))
+      );
+      const safeLedgerId = escapeHTML(item.id || '');
+      const actionHtml = canReverse
+        ? `<button type="button" class="btn btn-secondary btn-sm" onclick="App.reverseCuadreOperation('${safeLedgerId}')" title="Reversar Operación" style="color: #f87171;">Reversar</button>`
+        : '<span style="color: var(--text-dim);">—</span>';
+
       return `
         <tr>
           <td class="mono" style="font-size: 0.78rem; white-space: nowrap;">${formattedDate}</td>
           <td>${typeBadge}</td>
           <td>
-            <div style="font-weight: 700; color: var(--text-headings);">${item.category}</div>
-            <div style="font-size: 0.75rem; color: var(--text-muted);">${item.description}</div>
+            <div style="font-weight: 700; color: var(--text-headings);">${escapeHTML(item.category || '')}</div>
+            <div style="font-size: 0.75rem; color: var(--text-muted);">${escapeHTML(item.description || '')}</div>
           </td>
           <td>
-            <strong>${item.entityName}</strong>
-            <div style="font-size: 0.72rem; color: var(--text-dim); text-transform: capitalize;">${item.entityType}</div>
+            <strong>${escapeHTML(item.entityName || '')}</strong>
+            <div style="font-size: 0.72rem; color: var(--text-dim); text-transform: capitalize;">${escapeHTML(item.entityType || '')}</div>
           </td>
           <td style="font-size: 0.8rem;">
-            ${item.method}
+            ${escapeHTML(item.method || '')}
           </td>
           <td class="mono" style="font-weight: 700; color: var(--gold-light);">
-            ${item.reference}
+            ${escapeHTML(item.reference || '')}
           </td>
           <td class="text-right mono" style="font-weight: 800; color: #34d399;">
             ${isIngreso ? `+$${item.amount.toLocaleString('es-CO')}` : '-'}
@@ -4043,9 +4054,62 @@ const App = {
           <td class="text-right mono" style="font-weight: 800; color: ${item.runningBalance >= 0 ? 'var(--gold-light)' : '#f87171'};">
             $${item.runningBalance.toLocaleString('es-CO')}
           </td>
+          <td class="text-center no-print" style="white-space: nowrap;">
+            ${actionHtml}
+          </td>
         </tr>
       `;
     }).join('');
+  },
+
+  async reverseCuadreOperation(ledgerId) {
+    const entry = (this.cuadreData?.items || []).find(i => i.id === ledgerId);
+    if (!entry || !entry.sourceType) {
+      alert('No se pudo identificar el origen de este movimiento para reversar.');
+      return;
+    }
+
+    const sourceId = entry.sourceId || entry.id;
+    let endpoint = '';
+    let confirmMsg = '';
+
+    if (entry.sourceType === 'order') {
+      endpoint = `/api/orders/${encodeURIComponent(sourceId)}`;
+      confirmMsg = `¿Reversar el despacho completo ${entry.reference || ''} (${entry.entityName || 'Cliente'})?\n\nEsto devolverá todos los gramos despachados al inventario, revertirá el efectivo/transferencia/retal en Caja y descontará el saldo a crédito de la cartera CxC del cliente.`;
+    } else if (entry.sourceType === 'payment') {
+      endpoint = `/api/payments/${encodeURIComponent(sourceId)}`;
+      const isCxc = entry.entityType === 'cliente';
+      confirmMsg = isCxc
+        ? `¿Reversar el abono CxC de ${entry.entityName || 'cliente'} ($${Number(entry.amount || 0).toLocaleString('es-CO')}${entry.scrapGrams ? ` / ${entry.scrapGrams}g retal` : ''})?\n\nSe restaurará la deuda en la cartera del cliente y las remisiones asociadas (si fue pago mixto en efectivo y retal, se reversará el abono completo).`
+        : `¿Reversar el pago CxP a ${entry.entityName || 'proveedor'} ($${Number(entry.amount || 0).toLocaleString('es-CO')}${entry.scrapGrams ? ` / ${entry.scrapGrams}g retal` : ''})?\n\nSe restaurará la deuda / mano de obra pendiente con el proveedor y se devolverá cualquier retal 18K utilizado (si fue pago mixto, se reversará el pago completo).`;
+    } else if (entry.sourceType === 'puro_purchase') {
+      endpoint = `/api/puro/purchase/${encodeURIComponent(sourceId)}`;
+      confirmMsg = `¿Reversar la compra de oro puro 24K (${entry.reference || entry.entityName || ''})?\n\nSe eliminará el egreso de Caja y se descontarán los gramos ingresados de la bóveda de Oro Puro 24K.`;
+    } else if (entry.sourceType === 'cash_movement') {
+      endpoint = `/api/cash-movements/${encodeURIComponent(sourceId)}`;
+      confirmMsg = `¿Reversar el movimiento "${entry.category || entry.entityName || ''}" por $${Number(entry.amount || 0).toLocaleString('es-CO')}?\n\nSe eliminará el registro de Caja & Movimiento y Gastos Operativos.`;
+    } else {
+      alert('Tipo de operación no soportado para reversión.');
+      return;
+    }
+
+    if (!confirm(confirmMsg)) return;
+
+    try {
+      const res = await this.apiFetch(endpoint, { method: 'DELETE' }).then(r => r.json());
+      if (!res.success) {
+        alert('No se pudo reversar: ' + (res.message || 'Error inesperado'));
+        return;
+      }
+      this.gastosData = null;
+      await this.refreshAllData();
+      await this.loadCuadreData();
+      this.renderCuadreCaja();
+      alert(res.message || 'Operación reversada correctamente.');
+    } catch (e) {
+      console.error('Error reversando operación de caja:', e);
+      alert('Error al intentar reversar la operación.');
+    }
   },
 
   openNewCashMovementModal() {

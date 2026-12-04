@@ -1755,6 +1755,59 @@ app.post('/api/orders', asyncRoute(async (req,res) => {
   return business.order(req,res);
 }));
 
+app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const order = (db.orders || []).find(o => o.id === req.params.id);
+  if (!order) {
+    return res.status(404).json({ success: false, message: 'Remisión / despacho no encontrado.' });
+  }
+
+  const scrapGrams = Number(order.paymentDetail?.scrapGoldGrams) || 0;
+  if (scrapGrams > 0 && domain.retalStock(db) - scrapGrams < -1e-8) {
+    domain.fail('No se puede reversar esta venta porque el retal 18K recibido ya fue utilizado en un pago a proveedor. Reversa primero el pago CxP.');
+  }
+
+  const client = (db.clients || []).find(c => c.id === order.clientId);
+  const creditAmount = Number(order.paymentDetail?.creditAmount ?? (order.paymentType === 'Credito' ? order.totalAmount : 0)) || 0;
+  if (creditAmount > 0 && client) {
+    const currentDebt = Number(client.currentDebtPesos) || 0;
+    if (creditAmount > currentDebt + 1e-6) {
+      domain.fail('Este despacho ya tiene abonos aplicados en cartera CxC (la deuda actual es menor al crédito otorgado). Reversa primero los abonos del cliente.');
+    }
+  }
+
+  let restoredGrams = 0;
+  (order.items || []).forEach(line => {
+    const item = (db.items || []).find(i => i.id === line.itemId);
+    const qty = Number(line.weightGrams) || 0;
+    if (item) {
+      item.weightGrams = round2((Number(item.weightGrams) || 0) + qty);
+    }
+    restoredGrams += qty;
+  });
+
+  if (client && creditAmount > 0) {
+    const averages = calculateAverages(db);
+    client.currentDebtPesos = domain.money(Math.max(0, (Number(client.currentDebtPesos) || 0) - creditAmount));
+    client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
+  }
+
+  db.orders = (db.orders || []).filter(o => o.id !== order.id);
+  db.payments = (db.payments || []).filter(p => !(domain.isDispatchRetal(p) && (p.reference === `RETAL-DESPACHO-${order.remisionNumber}` || p.orderId === order.id)));
+
+  if (client) {
+    domain.refreshOrderBalances(db, client.id);
+  }
+
+  await writeDB(db);
+  res.json({
+    success: true,
+    restoredGrams: round2(restoredGrams),
+    creditReverted: creditAmount,
+    message: `Despacho ${order.remisionNumber || order.id} reversado correctamente. Se devolvieron ${round2(restoredGrams).toFixed(2)} g al inventario.`
+  });
+}));
+
 // 8. Payments / Abonos (Cartera CxC y CxP)
 app.get('/api/payments', (req, res) => {
   const db = readDB();
@@ -1763,6 +1816,63 @@ app.get('/api/payments', (req, res) => {
 
 app.post('/api/payments', asyncRoute(async (req,res) => {
   return business.payment(req,res);
+}));
+
+app.delete('/api/payments/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const payment = (db.payments || []).find(p => p.id === req.params.id);
+  if (!payment) {
+    return res.status(404).json({ success: false, message: 'Pago o abono no encontrado.' });
+  }
+
+  if (domain.isDispatchRetal(payment)) {
+    domain.fail('Este registro de retal pertenece a un despacho; reversa la venta o remisión correspondiente.');
+  }
+
+  const totalCredited = Number(payment.totalCredited) || domain.money((Number(payment.amountPesos) || 0) + (Number(payment.scrapGoldEquivalent) || 0));
+  const scrapGrams = Number(payment.scrapGoldGrams ?? payment.scrapGrams) || 0;
+  const averages = calculateAverages(db);
+
+  if (payment.type === 'abono_cxc') {
+    if (scrapGrams > 0 && domain.retalStock(db) - scrapGrams < -1e-8) {
+      domain.fail('No se puede reversar este abono porque el retal 18K recibido ya fue utilizado en un pago a proveedor. Reversa primero el pago CxP.');
+    }
+    db.payments = (db.payments || []).filter(p => p.id !== payment.id);
+    const client = (db.clients || []).find(c => c.id === payment.entityId);
+    if (client) {
+      client.currentDebtPesos = domain.money((Number(client.currentDebtPesos) || 0) + totalCredited);
+      client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
+      domain.refreshOrderBalances(db, client.id);
+    }
+  } else if (payment.type === 'pago_cxp') {
+    db.payments = (db.payments || []).filter(p => p.id !== payment.id);
+    const supplier = (db.suppliers || []).find(s => s.id === payment.entityId);
+    if (supplier) {
+      const oldDebt = domain.supplierDebt(supplier);
+      const newDebt = domain.money(oldDebt + totalCredited);
+      if (typeof payment.manoDeObraReduced === 'number' && Number.isFinite(payment.manoDeObraReduced)) {
+        supplier.balanceManoDeObra = Math.min(newDebt, domain.money((Number(supplier.balanceManoDeObra) || 0) + payment.manoDeObraReduced));
+      } else {
+        const cat = (supplier.category || '').toLowerCase();
+        const isWorkshop = cat.includes('taller') || cat.includes('nacional') || (db.puro24k?.deliveries || []).some(d => d.supplierId === supplier.id && d.type === 'recepcion_prenda');
+        if (isWorkshop) {
+          supplier.balanceManoDeObra = Math.min(newDebt, domain.money((Number(supplier.balanceManoDeObra) || 0) + totalCredited));
+        }
+      }
+      supplier.balanceDuePesos = newDebt;
+      supplier.balanceDueGrams = averages.promedioItaliano > 0 ? round2(supplier.balanceDuePesos / averages.promedioItaliano) : 0;
+    }
+  } else {
+    domain.fail('Tipo de pago no soportado para reversión.');
+  }
+
+  await writeDB(db);
+  res.json({
+    success: true,
+    message: payment.type === 'abono_cxc'
+      ? `Abono CxC de ${payment.entityName || 'cliente'} reversado correctamente. Cartera restaurada.`
+      : `Pago CxP a ${payment.entityName || 'proveedor'} reversado correctamente. Saldo CxP restaurado.`
+  });
 }));
 
 // 9. Payment Methods Management (Transferencia, Efectivo, Crédito, Retal de Oro, etc.)
@@ -1910,6 +2020,7 @@ function compileCashLedger(db) {
     if (detail.cash && Number(detail.cash) > 0) {
       ledger.push({
         id: `ord-cash-${order.id}`,
+        sourceType: 'order',
         sourceId: order.id,
         date: order.date,
         type: 'ingreso',
@@ -1928,6 +2039,7 @@ function compileCashLedger(db) {
     if (detail.transfer && Number(detail.transfer) > 0) {
       ledger.push({
         id: `ord-transf-${order.id}`,
+        sourceType: 'order',
         sourceId: order.id,
         date: order.date,
         type: 'ingreso',
@@ -1946,6 +2058,7 @@ function compileCashLedger(db) {
     if (detail.scrapGoldAmount && Number(detail.scrapGoldAmount) > 0) {
       ledger.push({
         id: `ord-scrap-${order.id}`,
+        sourceType: 'order',
         sourceId: order.id,
         date: order.date,
         type: 'ingreso',
@@ -1964,6 +2077,7 @@ function compileCashLedger(db) {
     if (detail.creditAmount && Number(detail.creditAmount) > 0) {
       ledger.push({
         id: `ord-cred-${order.id}`,
+        sourceType: 'order',
         sourceId: order.id,
         date: order.date,
         type: 'credito_otorgado',
@@ -1983,7 +2097,7 @@ function compileCashLedger(db) {
   (db.payments || []).filter(pay=>!domain.isDispatchRetal(pay)).forEach(pay=>{
     if(!['abono_cxc','pago_cxp'].includes(pay.type)) return;
     const received=pay.type==='abono_cxc';
-    const base={sourceId:pay.id,date:pay.date,type:received?'ingreso':'egreso',category:received?'Abono Cartera Mayorista (CxC)':'Pago a Proveedor / Taller (CxP)',entityType:received?'cliente':'proveedor',entityName:pay.entityName||'',reference:pay.reference||'',description:pay.notes||'Abono registrado'};
+    const base={sourceType:'payment',sourceId:pay.id,date:pay.date,type:received?'ingreso':'egreso',category:received?'Abono Cartera Mayorista (CxC)':'Pago a Proveedor / Taller (CxP)',entityType:received?'cliente':'proveedor',entityName:pay.entityName||'',reference:pay.reference||'',description:pay.notes||'Abono registrado'};
     const cash=Number(pay.amountPesos)||0;
     const scrap=Number(pay.scrapGoldGrams ?? pay.scrapGrams)||0;
     if(cash>0) ledger.push({...base,id:pay.id+'-money',method:/retal|mixto/i.test(pay.paymentMethod||'')?'Efectivo en Caja Bóveda Principal (COP)':pay.paymentMethod||'Efectivo en Caja Bóveda Principal (COP)',amount:cash,scrapGrams:0});
@@ -1995,6 +2109,7 @@ function compileCashLedger(db) {
   puroPurchases.forEach(pur => {
     ledger.push({
       id: pur.id,
+      sourceType: 'puro_purchase',
       sourceId: pur.id,
       date: pur.date,
       type: 'egreso',
@@ -2013,6 +2128,7 @@ function compileCashLedger(db) {
   (db.cashMovements || []).forEach(m => {
     ledger.push({
       id: m.id,
+      sourceType: 'cash_movement',
       sourceId: m.id,
       date: m.date,
       type: m.type,

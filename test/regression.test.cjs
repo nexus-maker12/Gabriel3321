@@ -340,3 +340,101 @@ test('Conserva casos borde en compras de puro, recepciones con M.O. cero y edici
   assert.equal(edCli.data.client.name,client.name);
   assert.equal(edCli.data.client.tradeName,client.tradeName);
 });
+
+test('Reversa ventas (despachos) y pagos CxC/CxP desde Caja devolviendo inventario, saldos y retal',async()=>{
+  const getRetal=async()=>(await api('/api/balance-general')).data.activos.realizable.retalOro18kBoveda.grams;
+  const retalBefore=await getRetal();
+  const client=await createClient(100000);
+  const item=await createItem(100,100);
+  const sup=await createSupplier();
+  const scrapSpend=Math.round((retalBefore+15)*100)/100;
+  const supMo=Math.round(scrapSpend*50)+2000;
+  const supTotal=supMo+500;
+  await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceManoDeObra:supMo,balanceDuePesos:supTotal,balanceDueGrams:20});
+
+  const ord=await api('/api/orders','POST',{
+    clientId:client.id,
+    items:[{itemId:item.id,weightGrams:20,pricePerGram:200}],
+    paymentDetail:{cash:500,transfer:500,scrapGoldGrams:10,scrapGoldRate:50,creditAmount:2500}
+  });
+  assert.equal(ord.status,201);
+  const orderId=ord.data.order.id;
+
+  const payCxc=await api('/api/payments','POST',{
+    type:'abono_cxc',
+    entityId:client.id,
+    amountPesos:1000,
+    scrapGoldGrams:10,
+    scrapGoldRate:50,
+    paymentMethod:'Mixto'
+  });
+  assert.equal(payCxc.status,201);
+  const payCxcId=payCxc.data.payment.id;
+
+  const payCxp=await api('/api/payments','POST',{
+    type:'pago_cxp',
+    entityId:sup.id,
+    amountPesos:1500,
+    scrapGoldGrams:scrapSpend,
+    scrapGoldRate:50,
+    paymentMethod:'Mixto'
+  });
+  assert.equal(payCxp.status,201);
+  const payCxpId=payCxp.data.payment.id;
+
+  // Verify ledger sourceType + sourceId tags and cash movement
+  const mov=await api('/api/cash-movements','POST',{type:'egreso',category:'Gasto Operativo',concept:'Flete prueba',amount:300});
+  assert.equal(mov.status,201);
+  const ledger=(await api('/api/cuadre-caja')).data.items;
+  assert.ok(ledger.some(e=>e.sourceType==='order'&&e.sourceId===orderId));
+  assert.ok(ledger.some(e=>e.sourceType==='payment'&&e.sourceId===payCxcId));
+  assert.ok(ledger.some(e=>e.sourceType==='payment'&&e.sourceId===payCxpId));
+  assert.ok(ledger.some(e=>e.sourceType==='cash_movement'&&e.sourceId===mov.data.movement.id));
+
+  // RBAC: reader cannot DELETE orders or payments
+  const readerLogin=await login('reader','NewReader-2026!');
+  assert.equal(readerLogin.status,200);
+  assert.equal((await api('/api/orders/'+orderId,'DELETE',undefined,readerLogin.data.token)).status,403);
+  assert.equal((await api('/api/payments/'+payCxcId,'DELETE',undefined,readerLogin.data.token)).status,403);
+
+  // Blocked while retal received is spent (remaining retal is 5g < 10g)
+  assert.equal((await api('/api/orders/'+orderId,'DELETE')).status,400);
+  assert.equal((await api('/api/payments/'+payCxcId,'DELETE')).status,400);
+
+  // Reverse pago_cxp -> restores supplier balanceDuePesos, balanceManoDeObra, balanceDueGrams and retal stock
+  const revCxp=await api('/api/payments/'+payCxpId,'DELETE');
+  assert.equal(revCxp.status,200);
+  const avgIt=(await api('/api/stats')).data.stats.averages.promedioItaliano;
+  const supAfter=(await api('/api/suppliers')).data.suppliers.find(s=>s.id===sup.id);
+  assert.equal(supAfter.balanceDuePesos,supTotal);
+  assert.equal(supAfter.balanceManoDeObra,supMo);
+  assert.equal(supAfter.balanceDueGrams,avgIt>0?Math.round(supTotal/avgIt*100)/100:0);
+  assert.equal(await getRetal(),Math.round((retalBefore+20)*100)/100);
+
+  // Still cannot reverse order before reversing abono_cxc (credit 2500 > debt 1000)
+  assert.equal((await api('/api/orders/'+orderId,'DELETE')).status,400);
+
+  // Reverse abono_cxc -> restores client debt to 2500 & recalculates order balance
+  const avgNat=(await api('/api/stats')).data.stats.averages.promedioNacional;
+  const revCxc=await api('/api/payments/'+payCxcId,'DELETE');
+  assert.equal(revCxc.status,200);
+  const cliMid=(await api('/api/clients')).data.clients.find(c=>c.id===client.id);
+  assert.equal(cliMid.currentDebtPesos,2500);
+  assert.equal(cliMid.currentDebtGrams,avgNat>0?Math.round(2500/avgNat*100)/100:0);
+  const ordMid=(await api('/api/orders')).data.orders.find(o=>o.id===orderId);
+  assert.equal(ordMid.outstandingAmount,2500);
+  assert.equal(ordMid.status,'Parcial');
+
+  // Reverse order -> returns 20g to item, resets client debt to 0, removes from cuadre-caja
+  const revOrd=await api('/api/orders/'+orderId,'DELETE');
+  assert.equal(revOrd.status,200);
+  assert.equal(revOrd.data.restoredGrams,20);
+  const itemAfter=(await api('/api/items')).data.items.find(i=>i.id===item.id);
+  assert.equal(itemAfter.weightGrams,100);
+  const cliAfter=(await api('/api/clients')).data.clients.find(c=>c.id===client.id);
+  assert.equal(cliAfter.currentDebtPesos,0);
+  assert.equal(cliAfter.currentDebtGrams,0);
+  assert.equal(await getRetal(),retalBefore);
+  const ledgerAfter=(await api('/api/cuadre-caja')).data.items;
+  assert.ok(!ledgerAfter.some(e=>e.sourceId===orderId||e.sourceId===payCxcId||e.sourceId===payCxpId));
+});
