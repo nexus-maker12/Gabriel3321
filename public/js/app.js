@@ -2831,7 +2831,7 @@ const App = {
     if (!tableBody) return;
 
     if (this.orders.length === 0) {
-      tableBody.innerHTML = `<tr><td colspan="7" class="text-center" style="padding: 40px;">No hay remisiones despachadas todavía</td></tr>`;
+      tableBody.innerHTML = `<tr><td colspan="8" class="text-center" style="padding: 40px;">No hay remisiones despachadas todavía</td></tr>`;
       return;
     }
 
@@ -2840,6 +2840,20 @@ const App = {
 
     tableBody.innerHTML = this.orders.map(order => {
       const safeId = escapeHTML(order.id || '');
+      const totalGrams = Number(order.totalGrams) || 0;
+      const totalAmt = Number(order.totalAmount) || 0;
+      const totalCost = (order.totalCostAmount !== undefined && order.totalCostAmount !== null && order.totalCostAmount !== '' && Number.isFinite(Number(order.totalCostAmount)))
+        ? Number(order.totalCostAmount)
+        : (order.items || []).reduce((s, it) => s + Math.round((Number(it.weightGrams) || 0) * (Number(it.costPerGram) || 0)), 0);
+      const profit = (order.grossMargin !== undefined && order.grossMargin !== null && order.grossMargin !== '' && Number.isFinite(Number(order.grossMargin)))
+        ? Number(order.grossMargin)
+        : (totalAmt - totalCost);
+      const marginPct = totalAmt > 0 ? ((profit / totalAmt) * 100).toFixed(1) : '0.0';
+      const profitPerGram = totalGrams > 0 ? Math.round(profit / totalGrams) : 0;
+      const profitPerGramText = `${profitPerGram < 0 ? '-' : ''}$${Math.abs(profitPerGram).toLocaleString('es-CO')}/g`;
+      const profitColor = profit > 0 ? 'var(--emerald-accent)' : (profit < 0 ? 'var(--danger-accent)' : 'var(--text-muted)');
+      const profitText = `${profit > 0 ? '+' : (profit < 0 ? '-' : '')}$${Math.abs(profit).toLocaleString('es-CO')}`;
+
       const editBtn = canEdit
         ? `<button type="button" class="btn btn-secondary btn-sm" data-order-id="${safeId}" onclick="App.openEditRemisionModal(this.dataset.orderId)" title="Editar Remisión">Editar</button>`
         : '';
@@ -2851,8 +2865,12 @@ const App = {
           <td class="mono" style="font-weight: 800; color: var(--gold-primary);">${escapeHTML(order.remisionNumber || 'REM')}</td>
           <td>${order.date ? new Date(order.date).toLocaleDateString('es-CO', {timeZone:'America/Bogota'}) : '-'}</td>
           <td><strong>${escapeHTML(order.clientName || 'Cliente')}</strong></td>
-          <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">${Number(order.totalGrams || 0).toFixed(2)} g</td>
-          <td class="text-right mono" style="font-weight: 800; color: var(--text-headings);">$${Number(order.totalAmount || 0).toLocaleString('es-CO')}</td>
+          <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">${totalGrams.toFixed(2)} g</td>
+          <td class="text-right mono" style="font-weight: 800; color: var(--text-headings);">$${totalAmt.toLocaleString('es-CO')}</td>
+          <td class="text-right mono" style="white-space: nowrap;">
+            <div style="font-weight: 800; color: ${profitColor};">${profitText}</div>
+            <div style="font-size: 0.7rem; color: var(--text-dim);">${marginPct}% · ${profitPerGramText}</div>
+          </td>
           <td>
             <span class="stat-badge ${escapeHTML(order.status === 'Pagado' ? 'pos' : 'neg')}">${escapeHTML(order.status || 'Pendiente')}</span>
           </td>
