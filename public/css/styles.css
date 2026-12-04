@@ -2864,7 +2864,7 @@ body.theme-light [style*="color:#f87171"] {
 }
 
 .audit-equation-text {
-  font-family: 'Cormorant Garamond', serif;
+  font-family: Inter, Arial, sans-serif;
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--text-headings);
