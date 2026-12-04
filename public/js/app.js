@@ -1348,7 +1348,8 @@ const App = {
     container.innerHTML = `
       <article class="thermal-receipt" aria-label="Remisión mayorista">
         <header class="thermal-receipt__header">
-          <h1>Áurea Mayoristas</h1>
+          <img src="/assets/charles-joyas-logo.png" alt="Charles Joyas al por mayor" style="max-width: 100%; height: 42px; width: auto; object-fit: contain; display: block; margin: 0 auto 6px;">
+          <h1>Charles Joyas al por mayor</h1>
           <p><strong>Remisión ${escapeHTML(order.remisionNumber || 'REM')}</strong></p>
           ${date ? `<p>${date}</p>` : ''}
         </header>
@@ -2644,7 +2645,7 @@ const App = {
     const debtPesos = Number(client.currentDebtPesos) || 0;
     const debtGrams = Number(client.currentDebtGrams) || 0;
 
-    let msg = `Hola, cordial saludo de *Áurea Mayoristas*. `
+    let msg = `Hola, cordial saludo de *Charles Joyas al por mayor*. `
       + `Compartimos el estado actualizado de cartera para *${client.tradeName || client.name}*:\n\n`
       + ` *Saldo Pendiente:* $${debtPesos.toLocaleString('es-CO')} COP\n`
       + ` *Equivalente en Oro 18K:* ${debtGrams.toFixed(2)} g\n`
@@ -2673,7 +2674,7 @@ const App = {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #163e35; padding-bottom: 16px; margin-bottom: 20px;">
           <div>
-            <h1 style="font-family: 'Cormorant Garamond', Georgia, serif; font-size: 1.5rem; letter-spacing: 0.05em; margin: 0; color: #163e35;"><img src="/assets/aurea-symbol.svg" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:10px;">áurea <span style="font:500 10px Inter,Arial,sans-serif;letter-spacing:2px;">MAYORISTAS</span></h1>
+            <h1 style="font-family: 'Cormorant Garamond', Georgia, serif; font-size: 1.5rem; letter-spacing: 0.05em; margin: 0; color: #163e35;"><img src="/assets/charles-joyas-logo.png" alt="Charles Joyas al por mayor" style="height:40px;width:auto;max-width:190px;object-fit:contain;vertical-align:middle;margin-right:10px;"><span style="font:700 10px Inter,Arial,sans-serif;letter-spacing:1.4px;">AL POR MAYOR</span></h1>
             <p style="font-size: 0.8rem; color: #53685e; margin: 2px 0 0;">Sistema de Gestión Mayorista de Joyería en Oro 18K Italiano & Nacional</p>
           </div>
           <div style="text-align: right;">
@@ -2760,7 +2761,7 @@ const App = {
         </div>
 
         <div style="display: flex; justify-content: space-between; margin-top: 40px; padding-top: 20px; border-top: 1px solid #cbd2c9; font-size: 0.78rem; color: #627469;">
-          <div>Elaborado por: <strong>Cartera y bóveda · Áurea</strong></div>
+          <div>Elaborado por: <strong>Cartera y bóveda · Charles Joyas al por mayor</strong></div>
           <div>Recibido y Aceptado por Joyería: _____________________________</div>
         </div>
       </div>
@@ -4501,7 +4502,7 @@ const App = {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #000; padding-bottom: 14px; margin-bottom: 20px;">
           <div>
-            <h1 style="font-size: 1.6rem; font-weight: 900; margin: 0; color: #000; letter-spacing: 1px;"><img src="/assets/aurea-symbol.svg" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:10px;">áurea <span style="font:500 10px Inter,Arial,sans-serif;letter-spacing:2px;">MAYORISTAS</span></h1>
+            <h1 style="font-size: 1.6rem; font-weight: 900; margin: 0; color: #000; letter-spacing: 1px;"><img src="/assets/charles-joyas-logo.png" alt="Charles Joyas al por mayor" style="height:40px;width:auto;max-width:190px;object-fit:contain;vertical-align:middle;margin-right:10px;"><span style="font:700 10px Inter,Arial,sans-serif;letter-spacing:1.4px;">AL POR MAYOR</span></h1>
             <p style="margin: 2px 0 0 0; font-size: 0.85rem; color: #53685e;">Bóveda Central de Joyería en Oro 18K & Metales Preciosos</p>
           </div>
           <div style="text-align: right;">
@@ -4611,7 +4612,7 @@ const App = {
     const grams = scale.currentGrams;
     const total = Math.round(grams * saleRate);
 
-    const text = ` *ÁUREA MAYORISTAS - COTIZACIÓN DE JOYERÍA* \n` +
+    const text = ` *CHARLES JOYAS AL POR MAYOR - COTIZACIÓN DE JOYERÍA* \n` +
       ` Fecha: ${new Date().toLocaleDateString('es-CO', {timeZone:'America/Bogota'})}\n\n` +
       ` *Línea:* ${label}\n` +
       ` *Gramaje pesado:* ${grams.toFixed(2)} gramos netos\n` +
@@ -5830,7 +5831,7 @@ const App = {
       <div class="print-statement-header" style="border-bottom: 2px solid #b79b68; padding-bottom: 16px; margin-bottom: 20px;">
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
-            <h2 style="font-size: 1.4rem; color: #243b33; margin: 0; font-weight: 800; letter-spacing: -0.02em;"><img src="/assets/aurea-symbol.svg" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:10px;">áurea <span style="font:500 10px Inter,Arial,sans-serif;letter-spacing:2px;">MAYORISTAS</span></h2>
+            <h2 style="font-size: 1.4rem; color: #243b33; margin: 0; font-weight: 800; letter-spacing: -0.02em;"><img src="/assets/charles-joyas-logo.png" alt="Charles Joyas al por mayor" style="height:40px;width:auto;max-width:190px;object-fit:contain;vertical-align:middle;margin-right:10px;"><span style="font:700 10px Inter,Arial,sans-serif;letter-spacing:1.4px;">AL POR MAYOR</span></h2>
             <div style="font-size: 0.85rem; color: #627469;">Bóveda Central de Valores & Mayorista de Joyería en Oro 18K (750)</div>
           </div>
           <div style="text-align: right;">
@@ -6076,7 +6077,7 @@ const App = {
     const nowStr = (asOfDate ? new Date(asOfDate) : new Date()).toISOString().split('T')[0];
 
     const lines = [];
-    lines.push('ÁUREA · MAYORISTAS - BALANCE GENERAL Y ESTADO PATRIMONIAL');
+    lines.push('CHARLES JOYAS AL POR MAYOR - BALANCE GENERAL Y ESTADO PATRIMONIAL');
     lines.push(`Fecha de Corte Contable: ${nowStr}`);
     lines.push(`Moneda: COP ($ Pesos Colombianos)`);
     lines.push('');
@@ -6153,7 +6154,7 @@ const App = {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.setAttribute('download', `Balance_General_Aurea_${nowStr}.csv`);
+    link.setAttribute('download', `Balance_General_Charles_Joyas_${nowStr}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -6752,7 +6753,7 @@ const App = {
         <!-- Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #b79b68; padding-bottom: 16px; margin-bottom: 20px;">
           <div>
-            <h2 style="margin: 0; color: #163e35; font-size: 1.4rem; letter-spacing: 0.05em; font-weight: 800;"><img src="/assets/aurea-symbol.svg" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:10px;">áurea <span style="font:500 10px Inter,Arial,sans-serif;letter-spacing:2px;">MAYORISTAS</span></h2>
+            <h2 style="margin: 0; color: #163e35; font-size: 1.4rem; letter-spacing: 0.05em; font-weight: 800;"><img src="/assets/charles-joyas-logo.png" alt="Charles Joyas al por mayor" style="height:40px;width:auto;max-width:190px;object-fit:contain;vertical-align:middle;margin-right:10px;"><span style="font:700 10px Inter,Arial,sans-serif;letter-spacing:1.4px;">AL POR MAYOR</span></h2>
             <div style="font-size: 0.8rem; color: #627469;">Bóveda Central de Valores • Edificio San Francisco Plaza, Piso 8</div>
           </div>
           <div style="text-align: right;">
@@ -6865,7 +6866,7 @@ const App = {
         <!-- Document Header -->
         <div style="display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #b79b68; padding-bottom: 16px; margin-bottom: 20px;">
           <div>
-            <h2 style="margin: 0; color: #163e35; font-size: 1.4rem; letter-spacing: 0.05em; font-weight: 800;"><img src="/assets/aurea-symbol.svg" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:10px;">áurea <span style="font:500 10px Inter,Arial,sans-serif;letter-spacing:2px;">MAYORISTAS</span></h2>
+            <h2 style="margin: 0; color: #163e35; font-size: 1.4rem; letter-spacing: 0.05em; font-weight: 800;"><img src="/assets/charles-joyas-logo.png" alt="Charles Joyas al por mayor" style="height:40px;width:auto;max-width:190px;object-fit:contain;vertical-align:middle;margin-right:10px;"><span style="font:700 10px Inter,Arial,sans-serif;letter-spacing:1.4px;">AL POR MAYOR</span></h2>
             <div style="font-size: 0.8rem; color: #627469;">Libro Oficial de Gastos Operativos (OPEX) & Egresos de Bóveda</div>
           </div>
           <div style="text-align: right;">
@@ -7002,7 +7003,7 @@ const App = {
     const nowStr = AureaSafe.dateKey();
 
     const lines = [];
-    lines.push('ÁUREA · MAYORISTAS - REPORTE DE GASTOS OPERATIVOS (OPEX)');
+    lines.push('CHARLES JOYAS AL POR MAYOR - REPORTE DE GASTOS OPERATIVOS (OPEX)');
     lines.push(`Fecha de Exportacion: ${nowStr}`);
     lines.push(`Periodo: ${this.gastosPeriod}`);
     lines.push(`Total Gastos COP: $${summary.totalExpenses || 0}`);
@@ -7038,7 +7039,7 @@ const App = {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.setAttribute('download', `Gastos_Operativos_Aurea_${nowStr}.csv`);
+    link.setAttribute('download', `Gastos_Operativos_Charles_Joyas_${nowStr}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -7254,7 +7255,7 @@ const App = {
   },
 
   async logout() {
-    if (!confirm('¿Deseas cerrar tu sesión segura en Áurea Mayoristas?')) return;
+    if (!confirm('¿Deseas cerrar tu sesión segura en Charles Joyas al por mayor?')) return;
 
     try {
       if (this.authToken) {
