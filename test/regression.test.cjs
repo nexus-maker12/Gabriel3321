@@ -503,3 +503,23 @@ test('Balance General calcula utilidad bruta, gastos OPEX, utilidad neta y retir
     assert.equal(after.patrimonio.initialCapitalContribution+r.retainedEarnings,after.patrimonio.netWorth);
   }
 });
+
+test('Desglosa mano de obra de maquila dentro de la utilidad bruta sin descontarla doble',async()=>{
+  const before=(await api('/api/balance-general')).data.resultados;
+  await api('/api/puro/purchase','POST',{grams:50,costPerGram:200});
+  const sup=await createSupplier();
+  await api('/api/puro/deliver','POST',{supplierId:sup.id,grams24k:30});
+  const rec=await api('/api/puro/receive','POST',{supplierId:sup.id,grams18kReceived:20,grams24kUsed:15,manoDeObraRate:25});
+  assert.equal(rec.status,201);
+  const lot=rec.data.item;
+  assert.equal(lot.manoDeObraPerGram,25);
+
+  const client=await createClient(100000);
+  const ord=await api('/api/orders','POST',{clientId:client.id,items:[{itemId:lot.id,weightGrams:10,pricePerGram:300}],paymentType:'Contado',paymentDetail:{cash:3000}});
+  assert.equal(ord.status,201);
+
+  const r=(await api('/api/balance-general')).data.resultados;
+  assert.equal(r.totalManoDeObraSold-before.totalManoDeObraSold,250);
+  assert.equal(r.totalMetalCostOfGoodsSold+r.totalManoDeObraSold,r.totalCostOfGoodsSold);
+  assert.equal(r.totalSalesVolume-r.totalMetalCostOfGoodsSold-r.totalManoDeObraSold,r.grossProfit);
+});

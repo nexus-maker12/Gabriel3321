@@ -945,6 +945,7 @@ app.post('/api/puro/receive', asyncRoute(async (req,res) => {
     origin: origin || (supplier.city || 'Taller Nacional'),
     weightGrams: g18k,
     costPerGram: finalCostPerGram18k,
+    manoDeObraPerGram: moRate,
     description: `Recibido de ${supplier.name}. Mano de obra: $${moRate.toLocaleString('es-CO')}/g. Metal 24K utilizado: ${g24kUsed}g.`,
     status: 'activo',
     dateAdded: new Date().toISOString().split('T')[0]
@@ -1146,6 +1147,7 @@ app.put('/api/puro/delivery/:id', asyncRoute(async (req, res) => {
       : Math.round(averages.promedioPuro24k * 0.75);
     linkedItem.weightGrams = Math.max(0, newItemWeight);
     linkedItem.costPerGram = metalCostPerGram18k + newMoRate;
+    linkedItem.manoDeObraPerGram = newMoRate;
     linkedItem.category = newCategory;
     if (req.body.subcategory !== undefined && String(req.body.subcategory).trim()) {
       linkedItem.subcategory = domain.text(req.body.subcategory, 'Subcategoría');
@@ -2719,6 +2721,35 @@ app.get('/api/balance-general', (req, res) => {
   const totalGramsSold = Number(orders.reduce((acc, o) => acc + (Number(o.totalGrams) || 0), 0).toFixed(2));
   const grossProfit = orders.reduce((acc, o) => acc + orderGrossMargin(o), 0);
 
+  const parseMoFromDesc = desc => {
+    const m = String(desc || '').match(/Mano de obra:\s*\$?([\d.,]+)\s*\/g/i);
+    if (!m) return 0;
+    const normalized = m[1].replace(/[.,](?=\d{3}(?:\D|$))/g, '').replace(',', '.');
+    return Math.max(0, Number(normalized) || 0);
+  };
+  const deliveriesList = (db.puro24k && db.puro24k.deliveries) || [];
+  const resolveLineMoRate = line => {
+    if (line.manoDeObraPerGram !== undefined && line.manoDeObraPerGram !== null && line.manoDeObraPerGram !== '' && Number.isFinite(Number(line.manoDeObraPerGram))) {
+      return Math.max(0, Number(line.manoDeObraPerGram));
+    }
+    const item = (db.items || []).find(i => i.id === line.itemId);
+    if (item && item.manoDeObraPerGram !== undefined && item.manoDeObraPerGram !== null && Number.isFinite(Number(item.manoDeObraPerGram))) {
+      return Math.max(0, Number(item.manoDeObraPerGram));
+    }
+    const linkedDelivery = deliveriesList.find(d => d.type === 'recepcion_prenda' && d.itemCreatedId && d.itemCreatedId === (item?.id || line.itemId));
+    if (linkedDelivery && Number(linkedDelivery.manoDeObraRate) > 0) {
+      return Number(linkedDelivery.manoDeObraRate);
+    }
+    return item ? parseMoFromDesc(item.description) : 0;
+  };
+  const totalManoDeObraSold = orders.reduce((acc, o) => {
+    const c = orderCost(o);
+    const rawMo = (o.items || []).reduce((sum, line) => sum + Math.round((Number(line.weightGrams) || 0) * resolveLineMoRate(line)), 0);
+    return acc + Math.min(c, Math.max(0, rawMo));
+  }, 0);
+  const totalMetalCostOfGoodsSold = Math.max(0, totalCostOfGoodsSold - totalManoDeObraSold);
+  const avgManoDeObraPerGramSold = totalGramsSold > 0 ? Math.round(totalManoDeObraSold / totalGramsSold) : 0;
+
   const normCat = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const isCapitalInjection = m => m.type === 'ingreso' && (normCat(m.category).includes('capital') || normCat(m.category).includes('aporte'));
   const isProfitWithdrawal = m => m.type === 'egreso' && normCat(m.category).includes('retiro') && normCat(m.category).includes('utilidad');
@@ -2792,6 +2823,9 @@ app.get('/api/balance-general', (req, res) => {
       ordersCount: orders.length,
       totalSalesVolume,
       totalCostOfGoodsSold,
+      totalMetalCostOfGoodsSold,
+      totalManoDeObraSold,
+      avgManoDeObraPerGramSold,
       totalGramsSold,
       grossProfit,
       grossMarginPct,

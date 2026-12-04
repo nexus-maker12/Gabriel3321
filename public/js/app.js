@@ -5178,10 +5178,17 @@ const App = {
         </div>
         <div class="balance-line-item">
           <div>
-            <div style="font-weight: 700; color: var(--text-headings);">(-) Costo de Mercancía Vendida (Oro + M.O.)</div>
-            <div style="font-size: 0.72rem; color: var(--text-dim);">Costo base ponderado de los lotes despachados</div>
+            <div style="font-weight: 700; color: var(--text-headings);">(-) Costo del Oro Vendido (Metal Base)</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Costo ponderado del oro 18K/24K de los lotes despachados</div>
           </div>
-          <span class="mono line-val" style="color: var(--text-muted); font-weight: 700;">${fmtNegCop(res.totalCostOfGoodsSold)}</span>
+          <span class="mono line-val" style="color: var(--text-muted); font-weight: 700;">${fmtNegCop(res.totalMetalCostOfGoodsSold ?? res.totalCostOfGoodsSold)}</span>
+        </div>
+        <div class="balance-line-item">
+          <div>
+            <div style="font-weight: 700; color: var(--text-headings);">(-) Mano de Obra Talleres (Maquila de lo Vendido)</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Incluida en el costo de los gramos vendidos (promedio $${(res.avgManoDeObraPerGramSold || 0).toLocaleString('es-CO')}/g)</div>
+          </div>
+          <span class="mono line-val" style="color: var(--danger-accent); font-weight: 700;">${fmtNegCop(res.totalManoDeObraSold || 0)}</span>
         </div>
         <div class="balance-line-item" style="background: rgba(16, 185, 129, 0.06); border-radius: 8px; padding: 10px 12px;">
           <div>
@@ -5729,7 +5736,8 @@ const App = {
         </div>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; font-size: 0.76rem; color: #334155;">
           <div><span style="display:block;color:#64748b;">Ventas Totales</span><strong class="mono">$${(res.totalSalesVolume || 0).toLocaleString('es-CO')}</strong></div>
-          <div><span style="display:block;color:#64748b;">Costo Ventas</span><strong class="mono">${fmtNegCop(res.totalCostOfGoodsSold)}</strong></div>
+          <div><span style="display:block;color:#64748b;">Costo Oro</span><strong class="mono">${fmtNegCop(res.totalMetalCostOfGoodsSold ?? res.totalCostOfGoodsSold)}</strong></div>
+          <div><span style="display:block;color:#64748b;">Mano de Obra</span><strong class="mono" style="color:#b91c1c;">${fmtNegCop(res.totalManoDeObraSold || 0)}</strong></div>
           <div><span style="display:block;color:#64748b;">Utilidad Bruta (${(res.grossMarginPct || 0).toFixed(1)}%)</span><strong class="mono" style="color:${(res.grossProfit || 0) >= 0 ? '#15803d' : '#b91c1c'};">${fmtSignedCop(res.grossProfit)}</strong></div>
           ${(res.otherOperatingIncome || 0) > 0 ? `<div><span style="display:block;color:#64748b;">Otros Ingresos</span><strong class="mono" style="color:#15803d;">+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}</strong></div>` : ''}
           <div><span style="display:block;color:#64748b;">Gastos OPEX</span><strong class="mono" style="color:#b91c1c;">${fmtNegCop(res.operatingExpenses)}</strong></div>
@@ -5852,7 +5860,8 @@ const App = {
     // Estado de Resultados
     lines.push('4;ESTADO DE RESULTADOS Y UTILIDAD;;;');
     lines.push('4.1;Ventas Totales (Despachos);' + (res.totalGramsSold || 0) + ' g;' + (res.totalSalesVolume || 0) + ';' + (res.ordersCount || 0) + ' remisiones');
-    lines.push('4.2;Costo de Mercancia Vendida;;' + ((res.totalCostOfGoodsSold || 0) > 0 ? '-' + res.totalCostOfGoodsSold : '0') + ';Costo ponderado oro y M.O.');
+    lines.push('4.2;Costo del Oro Vendido (Metal Base);;' + ((res.totalMetalCostOfGoodsSold ?? res.totalCostOfGoodsSold) > 0 ? '-' + (res.totalMetalCostOfGoodsSold ?? res.totalCostOfGoodsSold) : '0') + ';Costo ponderado del oro');
+    lines.push('4.2b;Mano de Obra Talleres (Maquila Vendida);;' + ((res.totalManoDeObraSold || 0) > 0 ? '-' + res.totalManoDeObraSold : '0') + ';Promedio $' + (res.avgManoDeObraPerGramSold || 0) + '/g incluida en costo de ventas');
     lines.push('4.3;Utilidad Bruta en Ventas;;' + (res.grossProfit || 0) + ';Margen ' + (res.grossMarginPct || 0) + '%');
     lines.push('4.4;Otros Ingresos Operativos;;' + (res.otherOperatingIncome || 0) + ';Excluye inyecciones de capital');
     lines.push('4.5;Gastos Operativos (OPEX);;' + ((res.operatingExpenses || 0) > 0 ? '-' + res.operatingExpenses : '0') + ';');

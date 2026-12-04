@@ -7,6 +7,7 @@ const OrderItemSchema = new mongoose.Schema({
   category: { type: String, default: 'nacional' },
   weightGrams: { type: Number, default: 0 },
   costPerGram: { type: Number, default: 0 },
+  manoDeObraPerGram: { type: Number, default: undefined },
   pricePerGram: { type: Number, default: 0 },
   subtotal: { type: Number, default: 0 },
   marginPerGram: { type: Number, default: 0 }

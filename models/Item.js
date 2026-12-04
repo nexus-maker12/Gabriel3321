@@ -10,6 +10,7 @@ const ItemSchema = new mongoose.Schema({
   origin: { type: String, default: 'Nacional' },
   weightGrams: { type: Number, required: true, default: 0 },
   costPerGram: { type: Number, required: true, default: 0 },
+  manoDeObraPerGram: { type: Number, default: undefined },
   description: { type: String, default: '' },
   status: { type: String, default: 'activo' }, // 'activo', 'agotado', 'archivado'
   dateAdded: { type: String, default: () => new Date().toISOString().split('T')[0] }
