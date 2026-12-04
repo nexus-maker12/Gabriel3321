@@ -563,3 +563,50 @@ test('Permite editar remisiones actualizando inventario, cartera del cliente y C
   const readerTok=(await login('reader','NewReader-2026!')).data.token;
   assert.equal((await api('/api/orders/'+oid,'PUT',{notes:'Intento'},readerTok)).status,403);
 });
+
+test('Valida permisos de remisiones, abonos/retal previos y lotes inactivos al editar remisiones',async()=>{
+  // Role with ONLY remisiones view+edit can read /api/clients and edit orders
+  const roles=(await api('/api/roles')).data.roles;
+  const remPerms=JSON.parse(JSON.stringify(roles.cajero.permissions));
+  for(const mod of Object.keys(remPerms)){
+    remPerms[mod]={canView:false,canEdit:false,canDelete:false,canExport:false};
+  }
+  remPerms.remisiones={canView:true,canEdit:true,canDelete:false,canExport:false};
+  assert.equal((await api('/api/roles','PUT',{roles:{cajero:{permissions:remPerms}}})).status,200);
+  const uRem=await api('/api/users','POST',{name:'Solo Remisiones',username:'solorem',role:'cajero',password:'SoloRem-2026!'});
+  assert.equal(uRem.status,201);
+  const remTok=(await login('solorem','SoloRem-2026!')).data.token;
+  assert.equal((await api('/api/clients','GET',undefined,remTok)).status,200);
+
+  const cli1=await createClient(100000),cli2=await createClient(100000);
+  const sup=await createSupplier();
+  const item=await createItem(80,100),inactiveItem=await createItem(30,100);
+  assert.equal((await api('/api/items/'+inactiveItem.id,'PUT',{status:'inactivo'})).status,200);
+
+  // Create order with 10g scrap received and 4000 credit
+  const retalNow=(await api('/api/balance-general')).data.activos.realizable.retalOro18kBoveda.grams;
+  const ord=await api('/api/orders','POST',{
+    clientId:cli1.id,
+    items:[{itemId:item.id,weightGrams:25,pricePerGram:200}],
+    paymentDetail:{cash:500,transfer:0,scrapGoldGrams:10,scrapGoldRate:50}
+  });
+  assert.equal(ord.status,201);
+  const oid=ord.data.order.id;
+
+  // remisiones-only user can edit order
+  assert.equal((await api('/api/orders/'+oid,'PUT',{notes:'Editado por remisiones'},remTok)).status,200);
+
+  // Reject adding inactive item not previously on the order
+  assert.equal((await api('/api/orders/'+oid,'PUT',{items:[{itemId:inactiveItem.id,weightGrams:5,pricePerGram:200}]})).status,400);
+
+  // Pay off 3500 of cli1 debt -> remaining debt 500 < oldCredit (4000) -> block client move or excessive credit reduction
+  assert.equal((await api('/api/payments','POST',{type:'abono_cxc',entityId:cli1.id,amountPesos:3500})).status,201);
+  assert.equal((await api('/api/orders/'+oid,'PUT',{clientId:cli2.id})).status,400);
+  assert.equal((await api('/api/orders/'+oid,'PUT',{paymentDetail:{cash:4500,transfer:0,scrapGoldGrams:10,scrapGoldRate:50}})).status,400);
+
+  // Spend all available retal so reducing scrapGoldGrams fails 400
+  const spendGrams=Math.round((retalNow+10)*100)/100;
+  await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceManoDeObra:Math.round(spendGrams*50)+1000,balanceDuePesos:Math.round(spendGrams*50)+1000});
+  assert.equal((await api('/api/payments','POST',{type:'pago_cxp',entityId:sup.id,amountPesos:0,scrapGoldGrams:spendGrams,scrapGoldRate:50})).status,201);
+  assert.equal((await api('/api/orders/'+oid,'PUT',{paymentDetail:{cash:1000,transfer:0,scrapGoldGrams:2,scrapGoldRate:50}})).status,400);
+});

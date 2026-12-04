@@ -11,7 +11,7 @@ const App = {
   async apiFetch(url, options = {}) {
     const resources = {
       '/api/stats':['dashboard'], '/api/rates':['dashboard','puro','inventario','despacho','cxc','cxp','balance-general','gastos-operativos','cuadre-caja'],
-      '/api/items':['inventario','despacho','dashboard'], '/api/clients':['joyerias','cartera-clientes','cxc','despacho','dashboard','cuadre-caja'],
+      '/api/items':['inventario','despacho','dashboard'], '/api/clients':['joyerias','cartera-clientes','cxc','despacho','remisiones','dashboard','cuadre-caja'],
       '/api/suppliers':['proveedores','cxp','puro','dashboard'], '/api/orders':['remisiones','cartera-clientes','despacho','dashboard','cuadre-caja'],
       '/api/payments':['cxc','cxp','cartera-clientes','dashboard','cuadre-caja'], '/api/puro':['puro'],
       '/api/payment-methods':['metodos-pago','despacho','cxc','cxp','cuadre-caja','gastos-operativos'], '/api/categories':['inventario','despacho','puro'], '/api/subcategories':['inventario','despacho','puro']
@@ -355,6 +355,7 @@ const App = {
       const el = document.getElementById(hiddenId);
       if (el) el.value = '';
     }
+    this.editingRemisionLines = [];
   },
 
   resetJoyeriaForm() {
@@ -2882,19 +2883,33 @@ const App = {
     const cliSel = document.getElementById('edit-rem-client');
     if (cliSel) {
       const cliOpts = (this.clients || []).filter(c => c.status !== 'inactivo' || c.id === order.clientId);
+      if (order.clientId && !cliOpts.some(c => c.id === order.clientId)) {
+        cliOpts.unshift({ id: order.clientId, tradeName: order.clientName || order.clientId, name: order.clientName || order.clientId });
+      }
       cliSel.innerHTML = cliOpts.map(c =>
         `<option value="${escapeHTML(c.id)}">${escapeHTML(c.tradeName || c.name)}</option>`
       ).join('');
       cliSel.value = order.clientId || '';
     }
 
-    this.editingRemisionLines = (order.items || []).map(it => ({
-      itemId: it.itemId,
-      code: it.code || '',
-      name: it.name || '',
-      weightGrams: Number(it.weightGrams) || 0,
-      pricePerGram: Number(it.pricePerGram) || 0
-    }));
+    const originalWeightByItem = {};
+    (order.items || []).forEach(it => {
+      if (it.itemId) {
+        originalWeightByItem[it.itemId] = Math.round(((originalWeightByItem[it.itemId] || 0) + (Number(it.weightGrams) || 0)) * 100) / 100;
+      }
+    });
+    this.editingRemisionLines = (order.items || []).map(it => {
+      const vaultItem = (this.items || []).find(v => v.id === it.itemId);
+      const maxAvail = Math.round(((Number(vaultItem?.weightGrams) || 0) + (originalWeightByItem[it.itemId] || 0)) * 100) / 100;
+      return {
+        itemId: it.itemId,
+        code: it.code || '',
+        name: it.name || '',
+        weightGrams: Number(it.weightGrams) || 0,
+        pricePerGram: Number(it.pricePerGram) || 0,
+        maxAvailGrams: maxAvail
+      };
+    });
     this.renderEditRemisionLines();
 
     const detail = order.paymentDetail || {};
@@ -2919,10 +2934,10 @@ const App = {
       const sub = Math.round((Number(line.weightGrams) || 0) * (Number(line.pricePerGram) || 0));
       const canRemove = this.editingRemisionLines.length > 1;
       return `
-        <div style="display: grid; grid-template-columns: 1.4fr 110px 130px 120px auto; gap: 8px; align-items: end; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid rgba(183,155,104,0.18);">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 8px; align-items: end; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid rgba(183,155,104,0.18);">
           <div>
             <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-headings);">${escapeHTML(line.name || line.code)}</div>
-            <div class="mono" style="font-size: 0.72rem; color: var(--text-dim);">${escapeHTML(line.code)}</div>
+            <div class="mono" style="font-size: 0.72rem; color: var(--text-dim);">${escapeHTML(line.code)}${line.maxAvailGrams !== undefined ? ` · Máx disp: ${Number(line.maxAvailGrams).toFixed(2)} g` : ''}</div>
           </div>
           <div>
             <label style="font-size: 0.68rem; color: var(--text-dim); display: block;">Gramos (g)</label>
@@ -3005,6 +3020,14 @@ const App = {
     }
 
     const totals = this.recalcEditRemisionTotals();
+    if (totals.cash < 0 || totals.transfer < 0 || totals.scrapGrams < 0 || totals.scrapRate < 0) {
+      alert('Los valores de efectivo, transferencia y retal no pueden ser negativos.');
+      return;
+    }
+    if (totals.scrapGrams > 0 && !(totals.scrapRate > 0)) {
+      alert('Define una tarifa de retal mayor que cero.');
+      return;
+    }
     if (totals.credit < 0) {
       alert('Los abonos (efectivo + transferencia + retal) superan el valor total de la remisión.');
       return;

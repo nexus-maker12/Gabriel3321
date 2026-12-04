@@ -1768,7 +1768,12 @@ function restoreOrderItemsToInventory(db, order) {
       restoredGrams += qty;
     } else if (qty > 0) {
       const baseCode = String(line.code || '').trim() || `REV-${Date.now().toString().slice(-5)}`;
-      const uniqueCode = db.items.some(i => i.code === baseCode) ? `${baseCode}-REV` : baseCode;
+      let uniqueCode = baseCode;
+      let suffix = 1;
+      while (db.items.some(i => i.code === uniqueCode)) {
+        uniqueCode = `${baseCode}-REV${suffix > 1 ? suffix : ''}`;
+        suffix++;
+      }
       db.items.unshift({
         id: line.itemId || ('item-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7)),
         code: uniqueCode,
@@ -1825,7 +1830,9 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
   const items = rawItems.map(line => {
     domain.object(line, 'Pesada');
     const item = db.items.find(i => i.id === line.itemId);
-    if (!item) domain.fail('Uno de los lotes ya no está disponible.');
+    if (!item || (item.status === 'inactivo' && !prevLineMap.has(item.id))) {
+      domain.fail('Uno de los lotes ya no está disponible.');
+    }
     const prevLine = prevLineMap.get(item.id);
     const weight = domain.grams(line.weightGrams, 'Peso despachado');
     const pricePerGram = domain.number(line.pricePerGram, 'Precio por gramo', { positive: true });
@@ -1942,6 +1949,8 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     outstandingAmount: creditAmount,
     notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
   };
+
+  db.payments = (db.payments || []).filter(p => !(domain.isDispatchRetal(p) && (p.reference === `RETAL-DESPACHO-${existing.remisionNumber}` || p.orderId === existing.id)));
 
   if (oldClient) domain.refreshOrderBalances(db, oldClient.id);
   if (newClient.id !== oldClient?.id) domain.refreshOrderBalances(db, newClient.id);
