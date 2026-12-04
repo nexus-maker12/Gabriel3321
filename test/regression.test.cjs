@@ -523,3 +523,43 @@ test('Desglosa mano de obra de maquila dentro de la utilidad bruta sin descontar
   assert.equal(r.totalMetalCostOfGoodsSold+r.totalManoDeObraSold,r.totalCostOfGoodsSold);
   assert.equal(r.totalSalesVolume-r.totalMetalCostOfGoodsSold-r.totalManoDeObraSold,r.grossProfit);
 });
+
+test('Permite editar remisiones actualizando inventario, cartera del cliente y Cuadre de Caja',async()=>{
+  const cli1=await createClient(100000),cli2=await createClient(100000);
+  const item=await createItem(100,100);
+  const ord=await api('/api/orders','POST',{
+    clientId:cli1.id,
+    items:[{itemId:item.id,weightGrams:20,pricePerGram:200}],
+    paymentDetail:{cash:1000,transfer:0,scrapGoldGrams:0,scrapGoldRate:50}
+  });
+  assert.equal(ord.status,201);
+  const oid=ord.data.order.id;
+
+  // Edit weight 20 -> 30, price 200 -> 250 (total 7500), cash 1000 -> 2000 (credit 5500)
+  const ed1=await api('/api/orders/'+oid,'PUT',{
+    clientId:cli1.id,
+    items:[{itemId:item.id,weightGrams:30,pricePerGram:250}],
+    paymentDetail:{cash:2000,transfer:500,scrapGoldGrams:0,scrapGoldRate:50},
+    notes:'Ajuste de peso y precio'
+  });
+  assert.equal(ed1.status,200);
+  assert.equal(ed1.data.order.totalAmount,7500);
+  assert.equal(ed1.data.order.outstandingAmount,5000);
+  assert.equal((await api('/api/items')).data.items.find(i=>i.id===item.id).weightGrams,70);
+  const cli1Mid=(await api('/api/clients')).data.clients.find(c=>c.id===cli1.id);
+  assert.equal(cli1Mid.currentDebtPesos,5000);
+
+  // Move remision to cli2 -> cli1 debt returns to 0, cli2 debt becomes 5000
+  const ed2=await api('/api/orders/'+oid,'PUT',{clientId:cli2.id});
+  assert.equal(ed2.status,200);
+  assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli1.id).currentDebtPesos,0);
+  assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli2.id).currentDebtPesos,5000);
+
+  // Reject over-selling inventory (> 100g available) and payment exceeding total
+  assert.equal((await api('/api/orders/'+oid,'PUT',{items:[{itemId:item.id,weightGrams:120,pricePerGram:250}]})).status,400);
+  assert.equal((await api('/api/orders/'+oid,'PUT',{paymentDetail:{cash:9000,transfer:0,scrapGoldGrams:0,scrapGoldRate:50}})).status,400);
+
+  // RBAC: reader cannot PUT orders
+  const readerTok=(await login('reader','NewReader-2026!')).data.token;
+  assert.equal((await api('/api/orders/'+oid,'PUT',{notes:'Intento'},readerTok)).status,403);
+});

@@ -1757,27 +1757,7 @@ app.post('/api/orders', asyncRoute(async (req,res) => {
   return business.order(req,res);
 }));
 
-app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
-  const db = await getDB();
-  const order = (db.orders || []).find(o => o.id === req.params.id);
-  if (!order) {
-    return res.status(404).json({ success: false, message: 'Remisión / despacho no encontrado.' });
-  }
-
-  const scrapGrams = Number(order.paymentDetail?.scrapGoldGrams) || 0;
-  if (scrapGrams > 0 && domain.retalStock(db) - scrapGrams < -1e-8) {
-    domain.fail('No se puede reversar esta venta porque el retal 18K recibido ya fue utilizado en un pago a proveedor. Reversa primero el pago CxP.');
-  }
-
-  const client = (db.clients || []).find(c => c.id === order.clientId);
-  const creditAmount = Number(order.paymentDetail?.creditAmount ?? (order.paymentType === 'Credito' ? order.totalAmount : 0)) || 0;
-  if (creditAmount > 0 && client) {
-    const currentDebt = Number(client.currentDebtPesos) || 0;
-    if (creditAmount > currentDebt + 1e-6) {
-      domain.fail('Este despacho ya tiene abonos aplicados en cartera CxC (la deuda actual es menor al crédito otorgado). Reversa primero los abonos del cliente.');
-    }
-  }
-
+function restoreOrderItemsToInventory(db, order) {
   let restoredGrams = 0;
   if (!Array.isArray(db.items)) db.items = [];
   (order.items || []).forEach(line => {
@@ -1799,13 +1779,203 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
         origin: line.category === 'italiano' ? 'Vicenza, Italia' : 'Medellín, Colombia',
         weightGrams: round2(qty),
         costPerGram: Math.max(0, Number(line.costPerGram) || 0),
-        description: `Restaurado automáticamente al reversar ${order.remisionNumber || order.id}`,
+        ...(line.manoDeObraPerGram !== undefined ? { manoDeObraPerGram: Number(line.manoDeObraPerGram) || 0 } : {}),
+        description: `Restaurado automáticamente al modificar/reversar ${order.remisionNumber || order.id}`,
         status: 'activo',
         dateAdded: domain.dateKey()
       });
       restoredGrams += qty;
     }
   });
+  return round2(restoredGrams);
+}
+
+app.put('/api/orders/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const orderIdx = (db.orders || []).findIndex(o => o.id === req.params.id);
+  if (orderIdx === -1) {
+    return res.status(404).json({ success: false, message: 'Remisión / despacho no encontrado.' });
+  }
+
+  const existing = db.orders[orderIdx];
+  const oldClient = (db.clients || []).find(c => c.id === existing.clientId);
+  const newClientId = req.body.clientId ?? existing.clientId;
+  const newClient = (db.clients || []).find(c => c.id === newClientId);
+  if (!newClient || (newClient.status === 'inactivo' && newClient.id !== existing.clientId)) {
+    domain.fail('Cliente mayorista no disponible.');
+  }
+
+  const oldCredit = Number(existing.paymentDetail?.creditAmount ?? (existing.paymentType === 'Credito' ? existing.totalAmount : 0)) || 0;
+  const oldScrapGrams = Number(existing.paymentDetail?.scrapGoldGrams) || 0;
+  const prevLineMap = new Map();
+  (existing.items || []).forEach(line => {
+    if (line.itemId && !prevLineMap.has(line.itemId)) prevLineMap.set(line.itemId, line);
+  });
+
+  // Roll back old dispatched weights in working snapshot before validating new weights
+  restoreOrderItemsToInventory(db, existing);
+
+  const rawItems = req.body.items !== undefined ? req.body.items : existing.items;
+  if (!Array.isArray(rawItems) || rawItems.length === 0 || rawItems.length > 500) {
+    domain.fail('Agrega entre 1 y 500 pesadas a la remisión.');
+  }
+
+  const requested = new Map();
+  let totalAmount = 0, totalCostAmount = 0, totalGrams = 0;
+  const items = rawItems.map(line => {
+    domain.object(line, 'Pesada');
+    const item = db.items.find(i => i.id === line.itemId);
+    if (!item) domain.fail('Uno de los lotes ya no está disponible.');
+    const prevLine = prevLineMap.get(item.id);
+    const weight = domain.grams(line.weightGrams, 'Peso despachado');
+    const pricePerGram = domain.number(line.pricePerGram, 'Precio por gramo', { positive: true });
+    const costPerGram = (prevLine && Number.isFinite(Number(prevLine.costPerGram)) && Number(prevLine.costPerGram) >= 0)
+      ? Number(prevLine.costPerGram)
+      : domain.number(item.costPerGram, 'Costo del lote');
+    const moPerGram = prevLine && prevLine.manoDeObraPerGram !== undefined
+      ? Number(prevLine.manoDeObraPerGram) || 0
+      : (item.manoDeObraPerGram !== undefined ? Number(item.manoDeObraPerGram) || 0 : undefined);
+
+    requested.set(item.id, (requested.get(item.id) || 0) + weight);
+    if (requested.get(item.id) > Number(item.weightGrams) + 1e-8) {
+      domain.fail(`Existencias insuficientes para ${item.code || item.name}.`);
+    }
+
+    const subtotal = domain.money(weight * pricePerGram);
+    totalAmount += subtotal;
+    totalCostAmount += domain.money(weight * costPerGram);
+    totalGrams += weight;
+
+    return {
+      itemId: item.id,
+      code: item.code,
+      name: item.name,
+      category: item.category,
+      weightGrams: weight,
+      costPerGram,
+      ...(moPerGram !== undefined ? { manoDeObraPerGram: moPerGram } : {}),
+      pricePerGram,
+      subtotal,
+      marginPerGram: pricePerGram - costPerGram
+    };
+  });
+
+  if (totalAmount <= 0 || !Number.isSafeInteger(totalAmount)) {
+    domain.fail('El total de la remisión no es válido.');
+  }
+
+  const detail = req.body.paymentDetail !== undefined
+    ? domain.object(req.body.paymentDetail, 'Liquidación')
+    : (existing.paymentDetail || {});
+  const cash = domain.money(domain.number(detail.cash, 'Efectivo', { fallback: 0 }));
+  const transfer = domain.money(domain.number(detail.transfer, 'Transferencia', { fallback: 0 }));
+  const scrapGoldGrams = domain.grams(detail.scrapGoldGrams, 'Retal recibido', true);
+  const scrapGoldRate = domain.number(detail.scrapGoldRate, 'Tarifa de retal', { fallback: Number(db.rates?.retal_oro18k_compra) || 0 });
+  if (scrapGoldGrams > 0 && !(scrapGoldRate > 0)) {
+    domain.fail('Define una tarifa de retal mayor que cero.');
+  }
+  const scrapGoldAmount = domain.money(scrapGoldGrams * scrapGoldRate);
+  const creditAmount = domain.money(totalAmount - cash - transfer - scrapGoldAmount);
+  if (creditAmount < 0) {
+    domain.fail('Los pagos superan el valor total de la remisión.');
+  }
+
+  const retalDelta = round2(scrapGoldGrams - oldScrapGrams);
+  if (retalDelta < 0 && domain.retalStock(db) + retalDelta < -1e-8) {
+    domain.fail('No se puede reducir el retal recibido porque parte de ese metal ya fue utilizado en un pago a proveedor.');
+  }
+
+  for (const [itemId, weight] of requested) {
+    const item = db.items.find(i => i.id === itemId);
+    item.weightGrams = round2(item.weightGrams - weight);
+  }
+
+  const averages = calculateAverages(db);
+  if (creditAmount > 0 && !(averages.promedioNacional > 0)) {
+    domain.fail('Define la tarifa nacional para calcular el equivalente de la cartera.');
+  }
+
+  const creditLimit = domain.number(newClient.creditLimitPesos, 'Cupo del cliente', { fallback: 0 });
+  if (oldClient && newClient.id === oldClient.id) {
+    const nextDebt = domain.money((Number(oldClient.currentDebtPesos) || 0) - oldCredit + creditAmount);
+    if (nextDebt < 0) {
+      domain.fail('El nuevo saldo a crédito deja la cartera del cliente negativa porque ya tiene abonos aplicados. Reversa primero el abono o ajusta el pago.');
+    }
+    if (creditAmount > oldCredit && nextDebt > creditLimit) {
+      domain.fail('El nuevo saldo a crédito supera el cupo disponible del cliente.');
+    }
+    newClient.currentDebtPesos = nextDebt;
+    newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(nextDebt / averages.promedioNacional) : 0;
+  } else {
+    if (oldClient && oldCredit > 0) {
+      const oldDebt = Number(oldClient.currentDebtPesos) || 0;
+      if (oldCredit > oldDebt + 1e-6) {
+        domain.fail('Esta remisión ya tiene abonos aplicados en el cliente anterior; reversa primero los abonos antes de cambiar de cliente.');
+      }
+      oldClient.currentDebtPesos = domain.money(Math.max(0, oldDebt - oldCredit));
+      oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(oldClient.currentDebtPesos / averages.promedioNacional) : 0;
+    }
+    const newNextDebt = domain.money((Number(newClient.currentDebtPesos) || 0) + creditAmount);
+    if (creditAmount > 0 && newNextDebt > creditLimit) {
+      domain.fail('El saldo a crédito supera el cupo disponible del nuevo cliente.');
+    }
+    newClient.currentDebtPesos = newNextDebt;
+    newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(newNextDebt / averages.promedioNacional) : 0;
+  }
+
+  const paymentType = creditAmount === totalAmount ? 'Credito' : (creditAmount || scrapGoldGrams || (cash && transfer) ? 'Mixto' : 'Contado');
+  db.orders[orderIdx] = {
+    ...existing,
+    id: existing.id,
+    remisionNumber: existing.remisionNumber,
+    date: existing.date,
+    clientId: newClient.id,
+    clientName: newClient.tradeName || newClient.name,
+    items,
+    totalGrams: round2(totalGrams),
+    totalCostAmount,
+    totalAmount,
+    grossMargin: totalAmount - totalCostAmount,
+    paymentType,
+    paymentDetail: { cash, transfer, scrapGoldGrams, scrapGoldRate, scrapGoldAmount, creditAmount },
+    status: creditAmount === 0 ? 'Pagado' : (creditAmount === totalAmount ? 'Pendiente' : 'Parcial'),
+    outstandingAmount: creditAmount,
+    notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
+  };
+
+  if (oldClient) domain.refreshOrderBalances(db, oldClient.id);
+  if (newClient.id !== oldClient?.id) domain.refreshOrderBalances(db, newClient.id);
+
+  await writeDB(db);
+  res.json({
+    success: true,
+    order: db.orders[orderIdx],
+    message: `Remisión ${existing.remisionNumber || existing.id} actualizada correctamente.`
+  });
+}));
+
+app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const order = (db.orders || []).find(o => o.id === req.params.id);
+  if (!order) {
+    return res.status(404).json({ success: false, message: 'Remisión / despacho no encontrado.' });
+  }
+
+  const scrapGrams = Number(order.paymentDetail?.scrapGoldGrams) || 0;
+  if (scrapGrams > 0 && domain.retalStock(db) - scrapGrams < -1e-8) {
+    domain.fail('No se puede reversar esta venta porque el retal 18K recibido ya fue utilizado en un pago a proveedor. Reversa primero el pago CxP.');
+  }
+
+  const client = (db.clients || []).find(c => c.id === order.clientId);
+  const creditAmount = Number(order.paymentDetail?.creditAmount ?? (order.paymentType === 'Credito' ? order.totalAmount : 0)) || 0;
+  if (creditAmount > 0 && client) {
+    const currentDebt = Number(client.currentDebtPesos) || 0;
+    if (creditAmount > currentDebt + 1e-6) {
+      domain.fail('Este despacho ya tiene abonos aplicados en cartera CxC (la deuda actual es menor al crédito otorgado). Reversa primero los abonos del cliente.');
+    }
+  }
+
+  const restoredGrams = restoreOrderItemsToInventory(db, order);
 
   if (client && creditAmount > 0) {
     const averages = calculateAverages(db);

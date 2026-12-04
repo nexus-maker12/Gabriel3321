@@ -349,7 +349,8 @@ const App = {
       'recep-edit-id',
       'item-edit-id',
       'edit-cli-bal-id',
-      'edit-sup-bal-id'
+      'edit-sup-bal-id',
+      'edit-rem-id'
     ]) {
       const el = document.getElementById(hiddenId);
       if (el) el.value = '';
@@ -2833,10 +2834,20 @@ const App = {
       return;
     }
 
+    const canEdit = this.hasPermission('remisiones', 'canEdit') || this.hasPermission('despacho', 'canEdit');
+    const canDelete = this.hasPermission('remisiones', 'canDelete') || this.hasPermission('despacho', 'canDelete') || this.hasPermission('cuadre-caja', 'canDelete');
+
     tableBody.innerHTML = this.orders.map(order => {
+      const safeId = escapeHTML(order.id || '');
+      const editBtn = canEdit
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-order-id="${safeId}" onclick="App.openEditRemisionModal(this.dataset.orderId)" title="Editar Remisión">Editar</button>`
+        : '';
+      const revBtn = canDelete
+        ? `<button type="button" class="btn btn-secondary btn-sm" data-order-id="${safeId}" onclick="App.reverseRemision(this.dataset.orderId)" title="Reversar Remisión" style="color: var(--danger-accent);">Reversar</button>`
+        : '';
       return `
         <tr>
-          <td class="mono" style="font-weight: 800; color: var(--gold-primary);">${order.remisionNumber || 'REM'}</td>
+          <td class="mono" style="font-weight: 800; color: var(--gold-primary);">${escapeHTML(order.remisionNumber || 'REM')}</td>
           <td>${order.date ? new Date(order.date).toLocaleDateString('es-CO', {timeZone:'America/Bogota'}) : '-'}</td>
           <td><strong>${escapeHTML(order.clientName || 'Cliente')}</strong></td>
           <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">${Number(order.totalGrams || 0).toFixed(2)} g</td>
@@ -2844,14 +2855,232 @@ const App = {
           <td>
             <span class="stat-badge ${escapeHTML(order.status === 'Pagado' ? 'pos' : 'neg')}">${escapeHTML(order.status || 'Pendiente')}</span>
           </td>
-          <td class="text-center">
-            <button class="btn btn-secondary btn-sm" onclick="App.showRemisionPrintModal(App.orders.find(o => o.id === '${order.id}'))">
-               Ver Remisión
-            </button>
+          <td class="text-center" style="white-space: nowrap;">
+            <div class="table-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-order-id="${safeId}" onclick="App.showRemisionPrintModal(App.orders.find(o => o.id === this.dataset.orderId))">
+                 Ver Remisión
+              </button>
+              ${editBtn}
+              ${revBtn}
+            </div>
           </td>
         </tr>
       `;
     }).join('');
+  },
+
+  editingRemisionLines: [],
+
+  openEditRemisionModal(orderId) {
+    const order = (this.orders || []).find(o => o.id === orderId);
+    if (!order) return;
+
+    document.getElementById('edit-rem-id').value = order.id;
+    const titleEl = document.getElementById('edit-rem-modal-title');
+    if (titleEl) titleEl.innerText = `Editar Remisión ${order.remisionNumber || ''}`;
+
+    const cliSel = document.getElementById('edit-rem-client');
+    if (cliSel) {
+      const cliOpts = (this.clients || []).filter(c => c.status !== 'inactivo' || c.id === order.clientId);
+      cliSel.innerHTML = cliOpts.map(c =>
+        `<option value="${escapeHTML(c.id)}">${escapeHTML(c.tradeName || c.name)}</option>`
+      ).join('');
+      cliSel.value = order.clientId || '';
+    }
+
+    this.editingRemisionLines = (order.items || []).map(it => ({
+      itemId: it.itemId,
+      code: it.code || '',
+      name: it.name || '',
+      weightGrams: Number(it.weightGrams) || 0,
+      pricePerGram: Number(it.pricePerGram) || 0
+    }));
+    this.renderEditRemisionLines();
+
+    const detail = order.paymentDetail || {};
+    document.getElementById('edit-rem-cash').value = Number(detail.cash) || 0;
+    document.getElementById('edit-rem-transfer').value = Number(detail.transfer) || 0;
+    document.getElementById('edit-rem-scrap-grams').value = Number(detail.scrapGoldGrams) || 0;
+    document.getElementById('edit-rem-scrap-rate').value = Number(detail.scrapGoldRate) || Number(this.rates?.retal_oro18k_compra) || 0;
+    document.getElementById('edit-rem-notes').value = order.notes || '';
+
+    this.recalcEditRemisionTotals();
+    this.openModal('modal-edit-remision');
+  },
+
+  renderEditRemisionLines() {
+    const container = document.getElementById('edit-rem-items-list');
+    if (!container) return;
+    if (!this.editingRemisionLines.length) {
+      container.innerHTML = `<div style="padding: 12px; color: var(--danger-accent); font-size: 0.82rem;">Debe quedar al menos una pesada en la remisión.</div>`;
+      return;
+    }
+    container.innerHTML = this.editingRemisionLines.map((line, idx) => {
+      const sub = Math.round((Number(line.weightGrams) || 0) * (Number(line.pricePerGram) || 0));
+      const canRemove = this.editingRemisionLines.length > 1;
+      return `
+        <div style="display: grid; grid-template-columns: 1.4fr 110px 130px 120px auto; gap: 8px; align-items: end; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid rgba(183,155,104,0.18);">
+          <div>
+            <div style="font-weight: 700; font-size: 0.82rem; color: var(--text-headings);">${escapeHTML(line.name || line.code)}</div>
+            <div class="mono" style="font-size: 0.72rem; color: var(--text-dim);">${escapeHTML(line.code)}</div>
+          </div>
+          <div>
+            <label style="font-size: 0.68rem; color: var(--text-dim); display: block;">Gramos (g)</label>
+            <input type="number" min="0.01" step="0.01" class="form-control mono" value="${line.weightGrams}" oninput="App.updateEditRemisionLine(${idx}, 'weightGrams', this.value)">
+          </div>
+          <div>
+            <label style="font-size: 0.68rem; color: var(--text-dim); display: block;">Precio/g ($)</label>
+            <input type="number" min="1" step="1" class="form-control mono" value="${line.pricePerGram}" oninput="App.updateEditRemisionLine(${idx}, 'pricePerGram', this.value)">
+          </div>
+          <div class="text-right">
+            <label style="font-size: 0.68rem; color: var(--text-dim); display: block;">Subtotal</label>
+            <div class="mono" id="edit-rem-line-sub-${idx}" style="font-weight: 700; font-size: 0.85rem; padding: 6px 0;">$${sub.toLocaleString('es-CO')}</div>
+          </div>
+          <div>
+            ${canRemove ? `<button type="button" class="btn btn-secondary btn-sm" onclick="App.removeEditRemisionLine(${idx})" style="color: var(--danger-accent);" title="Quitar línea">✕</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  updateEditRemisionLine(idx, field, val) {
+    if (!this.editingRemisionLines[idx]) return;
+    this.editingRemisionLines[idx][field] = parseFloat(val) || 0;
+    const sub = Math.round((Number(this.editingRemisionLines[idx].weightGrams) || 0) * (Number(this.editingRemisionLines[idx].pricePerGram) || 0));
+    const subEl = document.getElementById(`edit-rem-line-sub-${idx}`);
+    if (subEl) subEl.innerText = `$${sub.toLocaleString('es-CO')}`;
+    this.recalcEditRemisionTotals();
+  },
+
+  removeEditRemisionLine(idx) {
+    if (this.editingRemisionLines.length <= 1) return;
+    this.editingRemisionLines.splice(idx, 1);
+    this.renderEditRemisionLines();
+    this.recalcEditRemisionTotals();
+  },
+
+  recalcEditRemisionTotals() {
+    let totalGrams = 0;
+    let totalAmount = 0;
+    this.editingRemisionLines.forEach(line => {
+      const g = Number(line.weightGrams) || 0;
+      const p = Number(line.pricePerGram) || 0;
+      totalGrams += g;
+      totalAmount += Math.round(g * p);
+    });
+    const cash = Math.round(parseFloat(document.getElementById('edit-rem-cash')?.value) || 0);
+    const transfer = Math.round(parseFloat(document.getElementById('edit-rem-transfer')?.value) || 0);
+    const scrapGrams = Number(document.getElementById('edit-rem-scrap-grams')?.value) || 0;
+    const scrapRate = Number(document.getElementById('edit-rem-scrap-rate')?.value) || 0;
+    const scrapAmt = Math.round(scrapGrams * scrapRate);
+    const credit = totalAmount - cash - transfer - scrapAmt;
+
+    const gramsEl = document.getElementById('edit-rem-total-grams');
+    const totalEl = document.getElementById('edit-rem-total-amount');
+    const credEl = document.getElementById('edit-rem-credit-preview');
+    if (gramsEl) gramsEl.innerText = `${totalGrams.toFixed(2)} g`;
+    if (totalEl) totalEl.innerText = `$${totalAmount.toLocaleString('es-CO')}`;
+    if (credEl) {
+      credEl.innerText = credit < 0 ? `EXCESO -$${Math.abs(credit).toLocaleString('es-CO')}` : `$${credit.toLocaleString('es-CO')}`;
+      credEl.style.color = credit < 0 ? 'var(--danger-accent)' : 'var(--gold-primary)';
+    }
+    return { totalGrams, totalAmount, cash, transfer, scrapGrams, scrapRate, credit };
+  },
+
+  async submitEditRemisionForm() {
+    if (this._savingRemision) return;
+    const orderId = document.getElementById('edit-rem-id')?.value;
+    if (!orderId) return;
+
+    if (!this.editingRemisionLines.length) {
+      alert('La remisión debe tener al menos una pesada.');
+      return;
+    }
+    for (const line of this.editingRemisionLines) {
+      if (!(Number(line.weightGrams) > 0) || !(Number(line.pricePerGram) > 0)) {
+        alert(`Verifica que el peso y precio por gramo de ${line.code || line.name || 'la pesada'} sean mayores a cero.`);
+        return;
+      }
+    }
+
+    const totals = this.recalcEditRemisionTotals();
+    if (totals.credit < 0) {
+      alert('Los abonos (efectivo + transferencia + retal) superan el valor total de la remisión.');
+      return;
+    }
+
+    const payload = {
+      clientId: document.getElementById('edit-rem-client')?.value,
+      items: this.editingRemisionLines.map(l => ({
+        itemId: l.itemId,
+        weightGrams: Math.round(Number(l.weightGrams) * 100) / 100,
+        pricePerGram: Number(l.pricePerGram)
+      })),
+      paymentDetail: {
+        cash: totals.cash,
+        transfer: totals.transfer,
+        scrapGoldGrams: Math.round(totals.scrapGrams * 100) / 100,
+        scrapGoldRate: totals.scrapRate
+      },
+      notes: document.getElementById('edit-rem-notes')?.value || ''
+    };
+
+    this._savingRemision = true;
+    try {
+      const response = await this.apiFetch(`/api/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const res = await response.json().catch(() => ({ success: false, message: `Error HTTP ${response.status}` }));
+      if (!res.success) {
+        alert('Error al actualizar remisión: ' + (res.message || 'Error inesperado'));
+        return;
+      }
+      this.cuadreData = null;
+      this.balanceGeneralData = null;
+      this.gastosData = null;
+      this.closeAllModals();
+      await this.refreshAllData();
+      this.render();
+      alert(res.message || 'Remisión actualizada correctamente.');
+    } catch (e) {
+      console.error('Error editando remisión:', e);
+      alert('Error al guardar cambios de la remisión.');
+    } finally {
+      this._savingRemision = false;
+    }
+  },
+
+  async reverseRemision(orderId) {
+    if (this._reversingRemision) return;
+    const order = (this.orders || []).find(o => o.id === orderId);
+    if (!order) return;
+
+    const msg = `¿Reversar la remisión ${order.remisionNumber || ''} (${order.clientName || 'Cliente'}) por ${Number(order.totalGrams || 0).toFixed(2)} g ($${Number(order.totalAmount || 0).toLocaleString('es-CO')})?\n\nSe devolverán todos los gramos al inventario, se revertirán los pagos en Caja y se descontará el crédito en la cartera CxC del cliente.`;
+    if (!confirm(msg)) return;
+
+    this._reversingRemision = true;
+    try {
+      const response = await this.apiFetch(`/api/orders/${encodeURIComponent(orderId)}`, { method: 'DELETE' });
+      const res = await response.json().catch(() => ({ success: false, message: `Error HTTP ${response.status}` }));
+      if (!res.success) {
+        alert('No se pudo reversar: ' + (res.message || 'Error inesperado'));
+        return;
+      }
+      this.cuadreData = null;
+      this.balanceGeneralData = null;
+      this.gastosData = null;
+      await this.refreshAllData();
+      this.render();
+      alert(res.message || 'Remisión reversada correctamente.');
+    } catch (e) {
+      console.error('Error reversando remisión:', e);
+      alert('Error al intentar reversar la remisión.');
+    } finally {
+      this._reversingRemision = false;
+    }
   },
 
   // =========================================================

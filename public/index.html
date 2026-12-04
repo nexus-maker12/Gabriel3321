@@ -3487,6 +3487,75 @@
     </div>
   </div>
 
+  <!-- Modal: Editar Remisión / Despacho -->
+  <div class="modal-overlay" id="modal-edit-remision">
+    <div class="modal-card" style="max-width: 780px; width: 95vw;">
+      <div class="modal-header">
+        <h3 id="edit-rem-modal-title">Editar Remisión</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-rem-id" value="">
+        <div class="form-group">
+          <label class="form-label">Joyería / Cliente Mayorista:</label>
+          <select id="edit-rem-client" class="form-control"></select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Pesadas Despachadas por Lote (g y Precio/g):</label>
+          <div id="edit-rem-items-list" style="display: flex; flex-direction: column; gap: 10px;"></div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: 8px; background: rgba(183,155,104,0.08); border: 1px solid var(--gold-border); margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <span style="font-size: 0.78rem; color: var(--text-dim);">Total Gramos:</span>
+            <strong class="mono" id="edit-rem-total-grams" style="color: var(--gold-light); margin-left: 6px;">0.00 g</strong>
+          </div>
+          <div>
+            <span style="font-size: 0.78rem; color: var(--text-dim);">Valor Total Remisión:</span>
+            <strong class="mono" id="edit-rem-total-amount" style="color: var(--text-headings); font-size: 1.05rem; margin-left: 6px;">$0</strong>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Efectivo ($):</label>
+            <input type="number" min="0" step="1" id="edit-rem-cash" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Transferencia Bancaria ($):</label>
+            <input type="number" min="0" step="1" id="edit-rem-transfer" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Retal Oro 18K Recibido (g):</label>
+            <input type="number" min="0" step="0.01" id="edit-rem-scrap-grams" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Tarifa Retal ($/g):</label>
+            <input type="number" min="0" step="1" id="edit-rem-scrap-rate" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+          </div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-radius: 6px; background: rgba(16,185,129,0.06); margin-bottom: 12px;">
+          <span style="font-size: 0.8rem; color: var(--text-muted);">Saldo Restante a Crédito (Cartera CxC):</span>
+          <strong class="mono" id="edit-rem-credit-preview" style="font-size: 1rem; color: var(--gold-primary);">$0</strong>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Observaciones / Notas:</label>
+          <textarea id="edit-rem-notes" class="form-control" rows="2" placeholder="Notas de la remisión..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">Cancelar</button>
+        <button class="btn btn-gold" onclick="App.submitEditRemisionForm()">Guardar Cambios</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Expediente Detallado de Cartera de Cliente -->
   <div class="modal-overlay" id="modal-client-cartera-detail">
     <div class="modal-card" style="max-width: 980px; width: 95vw;">
