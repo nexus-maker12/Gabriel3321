@@ -5001,6 +5001,26 @@ const App = {
   renderBalanceGeneral(data) {
     if (!data) return;
     const { activos, pasivos, patrimonio, ratios, asOfDate } = data;
+    const res = data.resultados || {
+      ordersCount: 0,
+      totalSalesVolume: patrimonio.totalSalesVolume || 0,
+      totalCostOfGoodsSold: (patrimonio.totalSalesVolume || 0) - (patrimonio.accumulatedProfitMargin || 0),
+      totalGramsSold: 0,
+      grossProfit: patrimonio.accumulatedProfitMargin || 0,
+      grossMarginPct: 0,
+      avgProfitPerGram: 0,
+      otherOperatingIncome: 0,
+      operatingExpenses: patrimonio.operatingExpenses || 0,
+      netProfit: patrimonio.netProfit ?? (patrimonio.accumulatedProfitMargin || 0),
+      netMarginPct: 0,
+      netProfitGramsEq24k: 0,
+      profitWithdrawals: 0,
+      retainedEarnings: patrimonio.retainedEarnings ?? (patrimonio.accumulatedProfitMargin || 0)
+    };
+    const fmtSignedCop = val => {
+      const n = Number(val) || 0;
+      return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-CO')}`;
+    };
 
     // 1. Audit equation banner
     const eqEl = document.getElementById('bg-equation-summary');
@@ -5046,6 +5066,21 @@ const App = {
     if (kpiAcidTag) {
       const acid = ratios.acidTestRatio || 0;
       kpiAcidTag.innerText = acid >= 999 ? 'Prueba Ácida: Óptima (Sin Pasivo)' : `Prueba Ácida: ${acid}x`;
+    }
+
+    const kpiNetProfit = document.getElementById('bg-kpi-net-profit');
+    const kpiNetProfitSub = document.getElementById('bg-kpi-net-profit-sub');
+    const kpiProfitMarginTag = document.getElementById('bg-kpi-profit-margin-tag');
+    const isNetPos = (res.netProfit || 0) >= 0;
+    if (kpiNetProfit) {
+      kpiNetProfit.innerText = `${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}`;
+      kpiNetProfit.style.color = isNetPos ? '#34d399' : '#f87171';
+    }
+    if (kpiNetProfitSub) {
+      kpiNetProfitSub.innerText = `Bruta: ${fmtSignedCop(res.grossProfit)} | Gastos: -$${(res.operatingExpenses || 0).toLocaleString('es-CO')}`;
+    }
+    if (kpiProfitMarginTag) {
+      kpiProfitMarginTag.innerText = `Margen Bruto: ${(res.grossMarginPct || 0).toFixed(1)}% | Neto: ${(res.netMarginPct || 0).toFixed(1)}%`;
     }
 
     // 3. Asset Allocation Bar & Legend
@@ -5100,6 +5135,74 @@ const App = {
     const legCxcVal = document.getElementById('bg-legend-cxc-val');
     if (legCxcPct) legCxcPct.innerText = `${pCxc}%`;
     if (legCxcVal) legCxcVal.innerText = valCxc.toLocaleString('es-CO');
+
+    // 3.5 Estado de Resultados & Utilidad de la Operación
+    const resBadge = document.getElementById('bg-resultados-net-badge');
+    if (resBadge) {
+      resBadge.innerText = `Utilidad Neta: ${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}`;
+      resBadge.style.color = isNetPos ? '#34d399' : '#f87171';
+      resBadge.style.background = isNetPos ? 'rgba(16, 185, 129, 0.12)' : 'rgba(248, 113, 113, 0.12)';
+    }
+    const resBody = document.getElementById('bg-resultados-body');
+    if (resBody) {
+      const otherIncomeHtml = (res.otherOperatingIncome || 0) > 0 ? `
+        <div class="balance-line-item">
+          <div>
+            <div style="font-weight: 700; color: var(--text-headings);">(+) Otros Ingresos Operativos</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Ingresos operacionales en caja (excluye inyecciones de capital)</div>
+          </div>
+          <span class="mono line-val" style="color: #34d399; font-weight: 700;">+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}</span>
+        </div>
+      ` : '';
+      const withdrawalsHtml = (res.profitWithdrawals || 0) > 0 ? `
+        <div class="balance-line-item">
+          <div>
+            <div style="font-weight: 700; color: var(--text-headings);">(-) Retiros de Utilidades / Socios</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Utilidad retenida en la empresa: <strong class="mono">${fmtSignedCop(res.retainedEarnings)}</strong></div>
+          </div>
+          <span class="mono line-val" style="color: #f59e0b; font-weight: 700;">-$${(res.profitWithdrawals || 0).toLocaleString('es-CO')}</span>
+        </div>
+      ` : '';
+      resBody.innerHTML = `
+        <div class="balance-line-item">
+          <div>
+            <div style="font-weight: 700; color: var(--text-headings);">Ventas Totales (Despachos Mayoristas)</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">${res.ordersCount || 0} remisión(es) | ${(res.totalGramsSold || 0).toFixed(2)} g vendidos</div>
+          </div>
+          <span class="mono line-val" style="color: var(--text-headings); font-weight: 800;">$${(res.totalSalesVolume || 0).toLocaleString('es-CO')}</span>
+        </div>
+        <div class="balance-line-item">
+          <div>
+            <div style="font-weight: 700; color: var(--text-headings);">(-) Costo de Mercancía Vendida (Oro + M.O.)</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Costo base ponderado de los lotes despachados</div>
+          </div>
+          <span class="mono line-val" style="color: var(--text-muted); font-weight: 700;">-$${(res.totalCostOfGoodsSold || 0).toLocaleString('es-CO')}</span>
+        </div>
+        <div class="balance-line-item" style="background: rgba(16, 185, 129, 0.06); border-radius: 8px; padding: 10px 12px;">
+          <div>
+            <div style="font-weight: 800; color: var(--text-headings);">(=) Utilidad Bruta en Ventas</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Margen bruto: <strong>${(res.grossMarginPct || 0).toFixed(2)}%</strong> | Promedio: <strong>$${(res.avgProfitPerGram || 0).toLocaleString('es-CO')}/g</strong></div>
+          </div>
+          <span class="mono line-val" style="color: ${(res.grossProfit || 0) >= 0 ? '#34d399' : '#f87171'}; font-weight: 800;">${fmtSignedCop(res.grossProfit)}</span>
+        </div>
+        ${otherIncomeHtml}
+        <div class="balance-line-item">
+          <div>
+            <div style="font-weight: 700; color: var(--text-headings);">(-) Gastos Operativos (OPEX)</div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Nómina, arriendo, fletes, blindaje y gastos generales registrados</div>
+          </div>
+          <span class="mono line-val" style="color: #f87171; font-weight: 700;">-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}</span>
+        </div>
+        <div class="balance-line-item" style="border-top: 1px solid var(--gold-border); padding-top: 12px; margin-top: 4px;">
+          <div>
+            <div style="font-weight: 800; font-size: 0.96rem; color: ${isNetPos ? '#34d399' : '#f87171'};">(=) Utilidad Neta Real de la Operación</div>
+            <div style="font-size: 0.74rem; color: var(--text-dim);">Margen neto: <strong>${(res.netMarginPct || 0).toFixed(2)}%</strong> | Equivalente a <strong>${(res.netProfitGramsEq24k || 0).toFixed(2)} g 24K</strong></div>
+          </div>
+          <span class="mono line-val" style="font-size: 1.15rem; font-weight: 900; color: ${isNetPos ? '#34d399' : '#f87171'};">${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}</span>
+        </div>
+        ${withdrawalsHtml}
+      `;
+    }
 
     // 4. Left Column - Activos
     const colAssets = document.getElementById('bg-col-total-assets');
@@ -5357,8 +5460,20 @@ const App = {
     const patSocial = document.getElementById('bg-patrimonio-capital-social');
     if (patSocial) patSocial.innerText = `$${(patrimonio.initialCapitalContribution || 0).toLocaleString('es-CO')}`;
 
+    const patUtilBruta = document.getElementById('bg-patrimonio-utilidad-bruta');
+    if (patUtilBruta) {
+      patUtilBruta.innerText = fmtSignedCop(res.grossProfit);
+      patUtilBruta.style.color = (res.grossProfit || 0) >= 0 ? '#34d399' : '#f87171';
+    }
+
+    const patGastos = document.getElementById('bg-patrimonio-gastos');
+    if (patGastos) patGastos.innerText = `-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}`;
+
     const patUtil = document.getElementById('bg-patrimonio-utilidad');
-    if (patUtil) patUtil.innerText = `$${(patrimonio.accumulatedProfitMargin || 0).toLocaleString('es-CO')}`;
+    if (patUtil) {
+      patUtil.innerText = `${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}`;
+      patUtil.style.color = isNetPos ? 'var(--emerald-accent)' : '#f87171';
+    }
 
     const patGrams = document.getElementById('bg-patrimonio-grams-eq');
     if (patGrams) patGrams.innerText = `${(patrimonio.netWorthGramsEq24k || 0).toFixed(2)} g 24K`;
@@ -5390,6 +5505,20 @@ const App = {
       return;
     }
     const { activos, pasivos, patrimonio, ratios, asOfDate } = data;
+    const res = data.resultados || {
+      totalSalesVolume: patrimonio.totalSalesVolume || 0,
+      totalCostOfGoodsSold: (patrimonio.totalSalesVolume || 0) - (patrimonio.accumulatedProfitMargin || 0),
+      grossProfit: patrimonio.accumulatedProfitMargin || 0,
+      grossMarginPct: 0,
+      operatingExpenses: patrimonio.operatingExpenses || 0,
+      otherOperatingIncome: 0,
+      netProfit: patrimonio.netProfit ?? (patrimonio.accumulatedProfitMargin || 0),
+      netMarginPct: 0
+    };
+    const fmtSignedCop = val => {
+      const n = Number(val) || 0;
+      return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-CO')}`;
+    };
     const formattedDate = new Date(asOfDate || Date.now()).toLocaleDateString('es-CO', {
       weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
@@ -5529,11 +5658,19 @@ const App = {
                 <td style="padding: 6px 4px; text-align: right;" class="mono">$${(patrimonio.initialCapitalContribution || 0).toLocaleString('es-CO')}</td>
               </tr>
               <tr style="border-bottom: 1px solid #f0f3ed;">
-                <td style="padding: 6px 4px; color: #334155;">3.2 Utilidades Acumuladas por Despachos</td>
-                <td style="padding: 6px 4px; text-align: right; color: #059669;" class="mono">$${(patrimonio.accumulatedProfitMargin || 0).toLocaleString('es-CO')}</td>
+                <td style="padding: 6px 4px; color: #334155;">3.2 Utilidad Bruta en Remisiones</td>
+                <td style="padding: 6px 4px; text-align: right; color: ${(res.grossProfit || 0) >= 0 ? '#059669' : '#dc2626'};" class="mono">${fmtSignedCop(res.grossProfit)}</td>
               </tr>
               <tr style="border-bottom: 1px solid #f0f3ed;">
-                <td style="padding: 6px 4px; color: #334155;">3.3 Respaldo Fino Equivalente</td>
+                <td style="padding: 6px 4px; color: #334155;">3.3 Gastos Operativos (OPEX)</td>
+                <td style="padding: 6px 4px; text-align: right; color: #dc2626;" class="mono">-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}</td>
+              </tr>
+              <tr style="border-bottom: 1px solid #f0f3ed; font-weight: 700;">
+                <td style="padding: 6px 4px; color: #163e35;">3.4 Utilidad Neta Acumulada</td>
+                <td style="padding: 6px 4px; text-align: right; color: ${(res.netProfit || 0) >= 0 ? '#059669' : '#dc2626'};" class="mono">${fmtSignedCop(res.netProfit)}</td>
+              </tr>
+              <tr style="border-bottom: 1px solid #f0f3ed;">
+                <td style="padding: 6px 4px; color: #334155;">3.5 Respaldo Fino Equivalente</td>
                 <td style="padding: 6px 4px; text-align: right; color: #826a3e;" class="mono">${(patrimonio.netWorthGramsEq24k || 0).toFixed(2)} g 24K</td>
               </tr>
               <tr style="border-top: 2px solid #b79b68; font-weight: 800; font-size: 0.88rem;">
@@ -5548,6 +5685,20 @@ const App = {
           </table>
         </div>
 
+      </div>
+
+      <!-- Resumen Estado de Resultados & Utilidad -->
+      <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; margin-bottom: 18px;">
+        <div style="font-size: 0.78rem; font-weight: 800; color: #163e35; text-transform: uppercase; margin-bottom: 8px;">
+          ESTADO DE RESULTADOS & UTILIDAD DE LA OPERACIÓN:
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; font-size: 0.76rem; color: #334155;">
+          <div><span style="display:block;color:#64748b;">Ventas Totales</span><strong class="mono">$${(res.totalSalesVolume || 0).toLocaleString('es-CO')}</strong></div>
+          <div><span style="display:block;color:#64748b;">Costo Ventas</span><strong class="mono">-$${(res.totalCostOfGoodsSold || 0).toLocaleString('es-CO')}</strong></div>
+          <div><span style="display:block;color:#64748b;">Utilidad Bruta (${(res.grossMarginPct || 0).toFixed(1)}%)</span><strong class="mono" style="color:${(res.grossProfit || 0) >= 0 ? '#15803d' : '#b91c1c'};">${fmtSignedCop(res.grossProfit)}</strong></div>
+          <div><span style="display:block;color:#64748b;">Gastos OPEX</span><strong class="mono" style="color:#b91c1c;">-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}</strong></div>
+          <div><span style="display:block;color:#64748b;">Utilidad Neta (${(res.netMarginPct || 0).toFixed(1)}%)</span><strong class="mono" style="color:${(res.netProfit || 0) >= 0 ? '#15803d' : '#b91c1c'};">${fmtSignedCop(res.netProfit)}</strong></div>
+        </div>
       </div>
 
       <!-- Ratios de Solvencia en el Documento -->
@@ -5593,6 +5744,18 @@ const App = {
       return;
     }
     const { activos, pasivos, patrimonio, ratios, asOfDate } = data;
+    const res = data.resultados || {
+      ordersCount: 0,
+      totalSalesVolume: patrimonio.totalSalesVolume || 0,
+      totalCostOfGoodsSold: (patrimonio.totalSalesVolume || 0) - (patrimonio.accumulatedProfitMargin || 0),
+      totalGramsSold: 0,
+      grossProfit: patrimonio.accumulatedProfitMargin || 0,
+      grossMarginPct: 0,
+      otherOperatingIncome: 0,
+      operatingExpenses: patrimonio.operatingExpenses || 0,
+      netProfit: patrimonio.netProfit ?? (patrimonio.accumulatedProfitMargin || 0),
+      netMarginPct: 0
+    };
     const nowStr = (asOfDate ? new Date(asOfDate) : new Date()).toISOString().split('T')[0];
 
     const lines = [];
@@ -5640,17 +5803,29 @@ const App = {
     // Patrimonio
     lines.push('3;TOTAL PATRIMONIO NETO;;' + (patrimonio.netWorth || 0) + ';Equivalente a ' + (patrimonio.netWorthGramsEq24k || 0) + ' g 24K');
     lines.push('3.1;Capital Social Inicial y Aportes Boveda;;' + (patrimonio.initialCapitalContribution || 0) + ';Fondo de apertura');
-    lines.push('3.2;Utilidades Acumuladas por Despachos;;' + (patrimonio.accumulatedProfitMargin || 0) + ';Margen comercial');
+    lines.push('3.2;Utilidad Bruta en Remisiones;;' + (res.grossProfit || 0) + ';Margen bruto ' + (res.grossMarginPct || 0) + '%');
+    lines.push('3.3;Gastos Operativos (OPEX);;-' + (res.operatingExpenses || 0) + ';Egresos operativos');
+    lines.push('3.4;Utilidad Neta Acumulada;;' + (res.netProfit || 0) + ';Margen neto ' + (res.netMarginPct || 0) + '%');
+
+    lines.push('');
+    // Estado de Resultados
+    lines.push('4;ESTADO DE RESULTADOS Y UTILIDAD;;;');
+    lines.push('4.1;Ventas Totales (Despachos);' + (res.totalGramsSold || 0) + ' g;' + (res.totalSalesVolume || 0) + ';' + (res.ordersCount || 0) + ' remisiones');
+    lines.push('4.2;Costo de Mercancia Vendida;;-' + (res.totalCostOfGoodsSold || 0) + ';Costo ponderado oro y M.O.');
+    lines.push('4.3;Utilidad Bruta en Ventas;;' + (res.grossProfit || 0) + ';Margen ' + (res.grossMarginPct || 0) + '%');
+    lines.push('4.4;Otros Ingresos Operativos;;' + (res.otherOperatingIncome || 0) + ';Excluye inyecciones de capital');
+    lines.push('4.5;Gastos Operativos (OPEX);;-' + (res.operatingExpenses || 0) + ';');
+    lines.push('4.6;UTILIDAD NETA REAL;;' + (res.netProfit || 0) + ';Margen neto ' + (res.netMarginPct || 0) + '%');
 
     lines.push('');
     // Verificación
-    lines.push('4;VERIFICACION ECUACION PATRIMONIAL;;;');
-    lines.push(`4.1;ACTIVOS TOTALES;;${activos.total || 0};`);
-    lines.push(`4.2;PASIVOS + PATRIMONIO;;${(pasivos.total || 0) + (patrimonio.netWorth || 0)};DIFERENCIA: 0`);
-    lines.push(`4.3;Razon de Solvencia;;${(ratios.solvencyRatio || 0)};veces`);
-    lines.push(`4.4;Prueba Acida;;${(ratios.acidTestRatio || 0)};veces`);
-    lines.push(`4.5;Nivel de Endeudamiento;;${(ratios.debtToAssetRatio || 0)}%;`);
-    lines.push(`4.6;Concentracion en Metales;;${(ratios.metalAllocationPct || 0)}%;`);
+    lines.push('5;VERIFICACION ECUACION PATRIMONIAL;;;');
+    lines.push(`5.1;ACTIVOS TOTALES;;${activos.total || 0};`);
+    lines.push(`5.2;PASIVOS + PATRIMONIO;;${(pasivos.total || 0) + (patrimonio.netWorth || 0)};DIFERENCIA: 0`);
+    lines.push(`5.3;Razon de Solvencia;;${(ratios.solvencyRatio || 0)};veces`);
+    lines.push(`5.4;Prueba Acida;;${(ratios.acidTestRatio || 0)};veces`);
+    lines.push(`5.5;Nivel de Endeudamiento;;${(ratios.debtToAssetRatio || 0)}%;`);
+    lines.push(`5.6;Concentracion en Metales;;${(ratios.metalAllocationPct || 0)}%;`);
 
     const csvContent = '\uFEFF' + lines.join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

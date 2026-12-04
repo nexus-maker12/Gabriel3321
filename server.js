@@ -2697,13 +2697,36 @@ app.get('/api/balance-general', (req, res) => {
   const netWorthPuroGramsEq = puroBenchmark > 0 ? Number((netWorth / puroBenchmark).toFixed(2)) : 0;
   const workingCapital = (totalCashAndBanks + totalReceivablesPesos + inventorySummary.totalInventoryValue) - totalLiabilities;
 
-  // Utilidad Neta Acumulada por Despachos
+  // Utilidad Neta Acumulada & Estado de Resultados
   const orders = db.orders || [];
-  const accumulatedProfitMargin = orders.reduce((acc, o) => acc + (Number(o.grossMargin) || Number(o.profitMargin) || 0), 0);
   const totalSalesVolume = orders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
+  const totalCostOfGoodsSold = orders.reduce((acc, o) => acc + (Number(o.totalCostAmount) || 0), 0);
+  const totalGramsSold = Number(orders.reduce((acc, o) => acc + (Number(o.totalGrams) || 0), 0).toFixed(2));
+  const grossProfit = orders.reduce((acc, o) => acc + (
+    o.grossMargin !== undefined && o.grossMargin !== null
+      ? Number(o.grossMargin)
+      : (Number(o.profitMargin) || ((Number(o.totalAmount) || 0) - (Number(o.totalCostAmount) || 0)))
+  ), 0);
+
+  const normCat = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const isCapitalInjection = m => m.type === 'ingreso' && (normCat(m.category).includes('capital') || normCat(m.category).includes('aporte'));
+  const isProfitWithdrawal = m => m.type === 'egreso' && normCat(m.category).includes('retiro') && normCat(m.category).includes('utilidad');
+  const cashMovs = db.cashMovements || [];
+  const operatingExpenses = cashMovs.filter(m => m.type === 'egreso' && !isProfitWithdrawal(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
+  const profitWithdrawals = cashMovs.filter(m => isProfitWithdrawal(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
+  const otherOperatingIncome = cashMovs.filter(m => m.type === 'ingreso' && !isCapitalInjection(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
+
+  const netProfit = grossProfit + otherOperatingIncome - operatingExpenses;
+  const retainedEarnings = netProfit - profitWithdrawals;
+  const grossMarginPct = totalSalesVolume > 0 ? Number(((grossProfit / totalSalesVolume) * 100).toFixed(2)) : 0;
+  const netMarginPct = totalSalesVolume > 0 ? Number(((netProfit / totalSalesVolume) * 100).toFixed(2)) : 0;
+  const avgProfitPerGram = totalGramsSold > 0 ? Math.round(grossProfit / totalGramsSold) : 0;
+  const netProfitGramsEq24k = puroBenchmark > 0 ? Number((netProfit / puroBenchmark).toFixed(2)) : 0;
+
+  const accumulatedProfitMargin = grossProfit;
 
   // Capital Social Inicial Aportado / Reservas
-  const initialCapitalContribution = Math.max(0, netWorth - accumulatedProfitMargin);
+  const initialCapitalContribution = Math.max(0, netWorth - retainedEarnings);
 
   // 6. Ratios Financieros
   const solvencyRatio = totalLiabilities > 0 ? Number((totalAssets / totalLiabilities).toFixed(2)) : 999;
@@ -2748,8 +2771,27 @@ app.get('/api/balance-general', (req, res) => {
       netWorthGramsEq24k: netWorthPuroGramsEq,
       workingCapital,
       accumulatedProfitMargin,
+      netProfit,
+      operatingExpenses,
+      retainedEarnings,
       totalSalesVolume,
       initialCapitalContribution
+    },
+    resultados: {
+      ordersCount: orders.length,
+      totalSalesVolume,
+      totalCostOfGoodsSold,
+      totalGramsSold,
+      grossProfit,
+      grossMarginPct,
+      avgProfitPerGram,
+      otherOperatingIncome,
+      operatingExpenses,
+      netProfit,
+      netMarginPct,
+      netProfitGramsEq24k,
+      profitWithdrawals,
+      retainedEarnings
     },
     ratios: {
       solvencyRatio,

@@ -1646,8 +1646,8 @@
           </div>
         </div>
 
-        <!-- 4 Top Executive KPI Cards (Los 4 Pilares del Balance) -->
-        <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: 24px;">
+        <!-- 5 Top Executive KPI Cards (Los Pilares del Balance & Utilidad) -->
+        <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 24px;">
           <!-- 1. Total Activos -->
           <div class="metric-card" style="border-left: 3px solid #38bdf8;">
             <div class="metric-header">
@@ -1691,6 +1691,17 @@
             <div class="metric-sub" id="bg-kpi-working-sub">Liquidez Operativa Disponible</div>
             <div class="kpi-mini-tag" id="bg-kpi-acid-tag">Prueba Ácida: 0.0x</div>
           </div>
+
+          <!-- 5. Utilidad Neta Real -->
+          <div class="metric-card" style="border-left: 3px solid #10b981;">
+            <div class="metric-header">
+              <span class="metric-title">UTILIDAD NETA</span>
+              <span style="font-size: 1.3rem;"></span>
+            </div>
+            <div class="metric-value mono" id="bg-kpi-net-profit" style="color: #34d399;">$0</div>
+            <div class="metric-sub" id="bg-kpi-net-profit-sub">Bruta: $0 | Gastos: $0</div>
+            <div class="kpi-mini-tag" id="bg-kpi-profit-margin-tag">Margen Bruto: 0.0% | Neto: 0.0%</div>
+          </div>
         </div>
 
         <!-- Asset Allocation Visual Bar (Composición de Activos de Plata y Oro) -->
@@ -1732,6 +1743,26 @@
               <span class="legend-color-dot" style="background: #8b5cf6;"></span>
               <span>Cartera Clientes (CxC): <strong id="bg-legend-cxc-pct">0%</strong> ($<span id="bg-legend-cxc-val">0</span>)</span>
             </div>
+          </div>
+        </div>
+
+        <!-- Estado de Resultados & Utilidad de la Operación -->
+        <div class="table-card" id="bg-resultados-card" style="padding: 20px; margin-bottom: 24px; border-left: 3px solid #10b981;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <h4 style="font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-headings); margin: 0;">
+                Estado de Resultados & Utilidad de la Operación
+              </h4>
+              <p style="font-size: 0.76rem; color: var(--text-dim); margin: 4px 0 0 0;">
+                Desglose acumulado de ventas mayoristas, costo del oro vendido, gastos operativos y ganancia neta real.
+              </p>
+            </div>
+            <span class="mono" id="bg-resultados-net-badge" style="font-size: 0.95rem; font-weight: 800; padding: 6px 12px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); color: #34d399;">
+              Utilidad Neta: $0
+            </span>
+          </div>
+          <div id="bg-resultados-body" style="display: flex; flex-direction: column; gap: 8px;">
+            <!-- Populated dynamically -->
           </div>
         </div>
 
@@ -1898,10 +1929,26 @@
 
                 <div class="balance-line-item">
                   <div>
-                    <div style="font-weight: 700; color: var(--text-headings);">Utilidad Acumulada / Margen en Remisiones</div>
-                    <div style="font-size: 0.72rem; color: var(--text-dim);">Ganancia comercial generada en despachos de joyería</div>
+                    <div style="font-weight: 700; color: var(--text-headings);">Utilidad Bruta en Remisiones</div>
+                    <div style="font-size: 0.72rem; color: var(--text-dim);">Margen comercial bruto generado en despachos de joyería</div>
                   </div>
-                  <span class="mono line-val" style="color: var(--emerald-accent);" id="bg-patrimonio-utilidad">$0</span>
+                  <span class="mono line-val" style="color: #34d399;" id="bg-patrimonio-utilidad-bruta">$0</span>
+                </div>
+
+                <div class="balance-line-item">
+                  <div>
+                    <div style="font-weight: 700; color: var(--text-headings);">Gastos Operativos (OPEX)</div>
+                    <div style="font-size: 0.72rem; color: var(--text-dim);">Egresos administrativos y operativos descontados</div>
+                  </div>
+                  <span class="mono line-val" style="color: #f87171;" id="bg-patrimonio-gastos">-$0</span>
+                </div>
+
+                <div class="balance-line-item">
+                  <div>
+                    <div style="font-weight: 700; color: var(--text-headings);">Utilidad Neta Acumulada (Ganancia Real)</div>
+                    <div style="font-size: 0.72rem; color: var(--text-dim);">Utilidad bruta + otros ingresos operativos - gastos OPEX</div>
+                  </div>
+                  <span class="mono line-val" style="color: var(--emerald-accent); font-weight: 800;" id="bg-patrimonio-utilidad">$0</span>
                 </div>
 
                 <div class="balance-line-item">

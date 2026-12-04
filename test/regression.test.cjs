@@ -465,3 +465,37 @@ test('Aisla permisos RBAC entre reversión CxC y CxP al usar DELETE /api/payment
   assert.equal((await api('/api/payments/'+payCxp.data.payment.id,'DELETE',undefined,cxcToken)).status,403);
   assert.equal((await api('/api/payments/'+payCxc.data.payment.id,'DELETE',undefined,cxcToken)).status,200);
 });
+
+test('Balance General calcula utilidad bruta, gastos OPEX, utilidad neta y retiros sin contar inyecciones de capital',async()=>{
+  const before=(await api('/api/balance-general')).data.resultados;
+  const client=await createClient(100000),item=await createItem(50,100);
+
+  // Venta de 10g: costo = 1000, venta = 2500 -> utilidad bruta +1500
+  const ord=await api('/api/orders','POST',{clientId:client.id,items:[{itemId:item.id,weightGrams:10,pricePerGram:250}],paymentType:'Contado',paymentDetail:{cash:2500}});
+  assert.equal(ord.status,201);
+
+  // Inyección de capital: no debe sumarse a la utilidad
+  assert.equal((await api('/api/cash-movements','POST',{type:'ingreso',category:'Inyección de Capital',concept:'Aporte socio',amount:50000})).status,201);
+
+  // Ingreso operativo extraordinario: sí suma a la utilidad neta (+400)
+  assert.equal((await api('/api/cash-movements','POST',{type:'ingreso',category:'Cobro Extraordinario',concept:'Servicio fundición',amount:400})).status,201);
+
+  // Gasto operativo: resta de la utilidad neta (-300)
+  assert.equal((await api('/api/cash-movements','POST',{type:'egreso',category:'Gasto Operativo',concept:'Mensajería',amount:300})).status,201);
+
+  // Retiro de utilidades: descuenta utilidad retenida sin restar utilidad neta (-200)
+  assert.equal((await api('/api/cash-movements','POST',{type:'egreso',category:'Retiro de Utilidades',concept:'Distribución socios',amount:200})).status,201);
+
+  const after=(await api('/api/balance-general')).data;
+  const r=after.resultados;
+  assert.equal(r.totalSalesVolume-before.totalSalesVolume,2500);
+  assert.equal(r.totalCostOfGoodsSold-before.totalCostOfGoodsSold,1000);
+  assert.equal(r.grossProfit-before.grossProfit,1500);
+  assert.equal(r.otherOperatingIncome-before.otherOperatingIncome,400);
+  assert.equal(r.operatingExpenses-before.operatingExpenses,300);
+  assert.equal(r.netProfit-before.netProfit,1600);
+  assert.equal(r.profitWithdrawals-before.profitWithdrawals,200);
+  assert.equal(r.retainedEarnings-before.retainedEarnings,1400);
+  assert.equal(after.patrimonio.netProfit,r.netProfit);
+  assert.equal(after.patrimonio.retainedEarnings,r.retainedEarnings);
+});
