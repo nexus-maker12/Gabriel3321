@@ -5021,6 +5021,10 @@ const App = {
       const n = Number(val) || 0;
       return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-CO')}`;
     };
+    const fmtNegCop = val => {
+      const n = Number(val) || 0;
+      return n > 0 ? `-$${n.toLocaleString('es-CO')}` : '$0';
+    };
 
     // 1. Audit equation banner
     const eqEl = document.getElementById('bg-equation-summary');
@@ -5074,10 +5078,11 @@ const App = {
     const isNetPos = (res.netProfit || 0) >= 0;
     if (kpiNetProfit) {
       kpiNetProfit.innerText = `${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}`;
-      kpiNetProfit.style.color = isNetPos ? '#34d399' : '#f87171';
+      kpiNetProfit.style.color = isNetPos ? 'var(--emerald-accent)' : 'var(--danger-accent)';
     }
     if (kpiNetProfitSub) {
-      kpiNetProfitSub.innerText = `Bruta: ${fmtSignedCop(res.grossProfit)} | Gastos: -$${(res.operatingExpenses || 0).toLocaleString('es-CO')}`;
+      const otherPart = (res.otherOperatingIncome || 0) > 0 ? ` | Otros: +$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}` : '';
+      kpiNetProfitSub.innerText = `Bruta: ${fmtSignedCop(res.grossProfit)}${otherPart} | Gastos: ${fmtNegCop(res.operatingExpenses)}`;
     }
     if (kpiProfitMarginTag) {
       kpiProfitMarginTag.innerText = `Margen Bruto: ${(res.grossMarginPct || 0).toFixed(1)}% | Neto: ${(res.netMarginPct || 0).toFixed(1)}%`;
@@ -5140,7 +5145,7 @@ const App = {
     const resBadge = document.getElementById('bg-resultados-net-badge');
     if (resBadge) {
       resBadge.innerText = `Utilidad Neta: ${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}`;
-      resBadge.style.color = isNetPos ? '#34d399' : '#f87171';
+      resBadge.style.color = isNetPos ? 'var(--emerald-accent)' : 'var(--danger-accent)';
       resBadge.style.background = isNetPos ? 'rgba(16, 185, 129, 0.12)' : 'rgba(248, 113, 113, 0.12)';
     }
     const resBody = document.getElementById('bg-resultados-body');
@@ -5151,7 +5156,7 @@ const App = {
             <div style="font-weight: 700; color: var(--text-headings);">(+) Otros Ingresos Operativos</div>
             <div style="font-size: 0.72rem; color: var(--text-dim);">Ingresos operacionales en caja (excluye inyecciones de capital)</div>
           </div>
-          <span class="mono line-val" style="color: #34d399; font-weight: 700;">+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}</span>
+          <span class="mono line-val" style="color: var(--emerald-accent); font-weight: 700;">+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}</span>
         </div>
       ` : '';
       const withdrawalsHtml = (res.profitWithdrawals || 0) > 0 ? `
@@ -5160,7 +5165,7 @@ const App = {
             <div style="font-weight: 700; color: var(--text-headings);">(-) Retiros de Utilidades / Socios</div>
             <div style="font-size: 0.72rem; color: var(--text-dim);">Utilidad retenida en la empresa: <strong class="mono">${fmtSignedCop(res.retainedEarnings)}</strong></div>
           </div>
-          <span class="mono line-val" style="color: #f59e0b; font-weight: 700;">-$${(res.profitWithdrawals || 0).toLocaleString('es-CO')}</span>
+          <span class="mono line-val" style="color: #d97706; font-weight: 700;">-$${(res.profitWithdrawals || 0).toLocaleString('es-CO')}</span>
         </div>
       ` : '';
       resBody.innerHTML = `
@@ -5176,14 +5181,14 @@ const App = {
             <div style="font-weight: 700; color: var(--text-headings);">(-) Costo de Mercancía Vendida (Oro + M.O.)</div>
             <div style="font-size: 0.72rem; color: var(--text-dim);">Costo base ponderado de los lotes despachados</div>
           </div>
-          <span class="mono line-val" style="color: var(--text-muted); font-weight: 700;">-$${(res.totalCostOfGoodsSold || 0).toLocaleString('es-CO')}</span>
+          <span class="mono line-val" style="color: var(--text-muted); font-weight: 700;">${fmtNegCop(res.totalCostOfGoodsSold)}</span>
         </div>
         <div class="balance-line-item" style="background: rgba(16, 185, 129, 0.06); border-radius: 8px; padding: 10px 12px;">
           <div>
             <div style="font-weight: 800; color: var(--text-headings);">(=) Utilidad Bruta en Ventas</div>
-            <div style="font-size: 0.72rem; color: var(--text-dim);">Margen bruto: <strong>${(res.grossMarginPct || 0).toFixed(2)}%</strong> | Promedio: <strong>$${(res.avgProfitPerGram || 0).toLocaleString('es-CO')}/g</strong></div>
+            <div style="font-size: 0.72rem; color: var(--text-dim);">Margen bruto: <strong>${(res.grossMarginPct || 0).toFixed(2)}%</strong> | Promedio: <strong>${fmtSignedCop(res.avgProfitPerGram)}/g</strong></div>
           </div>
-          <span class="mono line-val" style="color: ${(res.grossProfit || 0) >= 0 ? '#34d399' : '#f87171'}; font-weight: 800;">${fmtSignedCop(res.grossProfit)}</span>
+          <span class="mono line-val" style="color: ${(res.grossProfit || 0) >= 0 ? 'var(--emerald-accent)' : 'var(--danger-accent)'}; font-weight: 800;">${fmtSignedCop(res.grossProfit)}</span>
         </div>
         ${otherIncomeHtml}
         <div class="balance-line-item">
@@ -5191,14 +5196,14 @@ const App = {
             <div style="font-weight: 700; color: var(--text-headings);">(-) Gastos Operativos (OPEX)</div>
             <div style="font-size: 0.72rem; color: var(--text-dim);">Nómina, arriendo, fletes, blindaje y gastos generales registrados</div>
           </div>
-          <span class="mono line-val" style="color: #f87171; font-weight: 700;">-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}</span>
+          <span class="mono line-val" style="color: var(--danger-accent); font-weight: 700;">${fmtNegCop(res.operatingExpenses)}</span>
         </div>
         <div class="balance-line-item" style="border-top: 1px solid var(--gold-border); padding-top: 12px; margin-top: 4px;">
           <div>
-            <div style="font-weight: 800; font-size: 0.96rem; color: ${isNetPos ? '#34d399' : '#f87171'};">(=) Utilidad Neta Real de la Operación</div>
+            <div style="font-weight: 800; font-size: 0.96rem; color: ${isNetPos ? 'var(--emerald-accent)' : 'var(--danger-accent)'};">(=) Utilidad Neta Real de la Operación</div>
             <div style="font-size: 0.74rem; color: var(--text-dim);">Margen neto: <strong>${(res.netMarginPct || 0).toFixed(2)}%</strong> | Equivalente a <strong>${(res.netProfitGramsEq24k || 0).toFixed(2)} g 24K</strong></div>
           </div>
-          <span class="mono line-val" style="font-size: 1.15rem; font-weight: 900; color: ${isNetPos ? '#34d399' : '#f87171'};">${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}</span>
+          <span class="mono line-val" style="font-size: 1.15rem; font-weight: 900; color: ${isNetPos ? 'var(--emerald-accent)' : 'var(--danger-accent)'};">${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}</span>
         </div>
         ${withdrawalsHtml}
       `;
@@ -5463,17 +5468,29 @@ const App = {
     const patUtilBruta = document.getElementById('bg-patrimonio-utilidad-bruta');
     if (patUtilBruta) {
       patUtilBruta.innerText = fmtSignedCop(res.grossProfit);
-      patUtilBruta.style.color = (res.grossProfit || 0) >= 0 ? '#34d399' : '#f87171';
+      patUtilBruta.style.color = (res.grossProfit || 0) >= 0 ? 'var(--emerald-accent)' : 'var(--danger-accent)';
     }
 
+    const patOtrosRow = document.getElementById('bg-patrimonio-otros-ingresos-row');
+    const patOtros = document.getElementById('bg-patrimonio-otros-ingresos');
+    if (patOtrosRow) patOtrosRow.style.display = (res.otherOperatingIncome || 0) > 0 ? 'flex' : 'none';
+    if (patOtros) patOtros.innerText = `+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}`;
+
     const patGastos = document.getElementById('bg-patrimonio-gastos');
-    if (patGastos) patGastos.innerText = `-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}`;
+    if (patGastos) patGastos.innerText = fmtNegCop(res.operatingExpenses);
 
     const patUtil = document.getElementById('bg-patrimonio-utilidad');
     if (patUtil) {
       patUtil.innerText = `${res.netProfit > 0 ? '+' : (res.netProfit < 0 ? '-' : '')}$${Math.abs(res.netProfit || 0).toLocaleString('es-CO')}`;
-      patUtil.style.color = isNetPos ? 'var(--emerald-accent)' : '#f87171';
+      patUtil.style.color = isNetPos ? 'var(--emerald-accent)' : 'var(--danger-accent)';
     }
+
+    const patRetirosRow = document.getElementById('bg-patrimonio-retiros-row');
+    const patRetiros = document.getElementById('bg-patrimonio-retiros');
+    const patRetenida = document.getElementById('bg-patrimonio-retenida');
+    if (patRetirosRow) patRetirosRow.style.display = (res.profitWithdrawals || 0) > 0 ? 'flex' : 'none';
+    if (patRetiros) patRetiros.innerText = fmtNegCop(res.profitWithdrawals);
+    if (patRetenida) patRetenida.innerText = fmtSignedCop(res.retainedEarnings);
 
     const patGrams = document.getElementById('bg-patrimonio-grams-eq');
     if (patGrams) patGrams.innerText = `${(patrimonio.netWorthGramsEq24k || 0).toFixed(2)} g 24K`;
@@ -5513,11 +5530,17 @@ const App = {
       operatingExpenses: patrimonio.operatingExpenses || 0,
       otherOperatingIncome: 0,
       netProfit: patrimonio.netProfit ?? (patrimonio.accumulatedProfitMargin || 0),
-      netMarginPct: 0
+      netMarginPct: 0,
+      profitWithdrawals: 0,
+      retainedEarnings: patrimonio.retainedEarnings ?? (patrimonio.accumulatedProfitMargin || 0)
     };
     const fmtSignedCop = val => {
       const n = Number(val) || 0;
       return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('es-CO')}`;
+    };
+    const fmtNegCop = val => {
+      const n = Number(val) || 0;
+      return n > 0 ? `-$${n.toLocaleString('es-CO')}` : '$0';
     };
     const formattedDate = new Date(asOfDate || Date.now()).toLocaleDateString('es-CO', {
       weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
@@ -5661,14 +5684,26 @@ const App = {
                 <td style="padding: 6px 4px; color: #334155;">3.2 Utilidad Bruta en Remisiones</td>
                 <td style="padding: 6px 4px; text-align: right; color: ${(res.grossProfit || 0) >= 0 ? '#059669' : '#dc2626'};" class="mono">${fmtSignedCop(res.grossProfit)}</td>
               </tr>
+              ${(res.otherOperatingIncome || 0) > 0 ? `
+                <tr style="border-bottom: 1px solid #f0f3ed;">
+                  <td style="padding: 6px 4px; color: #334155;">(+) Otros Ingresos Operativos</td>
+                  <td style="padding: 6px 4px; text-align: right; color: #059669;" class="mono">+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}</td>
+                </tr>
+              ` : ''}
               <tr style="border-bottom: 1px solid #f0f3ed;">
                 <td style="padding: 6px 4px; color: #334155;">3.3 Gastos Operativos (OPEX)</td>
-                <td style="padding: 6px 4px; text-align: right; color: #dc2626;" class="mono">-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}</td>
+                <td style="padding: 6px 4px; text-align: right; color: #dc2626;" class="mono">${fmtNegCop(res.operatingExpenses)}</td>
               </tr>
               <tr style="border-bottom: 1px solid #f0f3ed; font-weight: 700;">
                 <td style="padding: 6px 4px; color: #163e35;">3.4 Utilidad Neta Acumulada</td>
                 <td style="padding: 6px 4px; text-align: right; color: ${(res.netProfit || 0) >= 0 ? '#059669' : '#dc2626'};" class="mono">${fmtSignedCop(res.netProfit)}</td>
               </tr>
+              ${(res.profitWithdrawals || 0) > 0 ? `
+                <tr style="border-bottom: 1px solid #f0f3ed;">
+                  <td style="padding: 6px 4px; color: #334155;">(-) Retiros de Utilidades (Retenida: ${fmtSignedCop(res.retainedEarnings)})</td>
+                  <td style="padding: 6px 4px; text-align: right; color: #b45309;" class="mono">${fmtNegCop(res.profitWithdrawals)}</td>
+                </tr>
+              ` : ''}
               <tr style="border-bottom: 1px solid #f0f3ed;">
                 <td style="padding: 6px 4px; color: #334155;">3.5 Respaldo Fino Equivalente</td>
                 <td style="padding: 6px 4px; text-align: right; color: #826a3e;" class="mono">${(patrimonio.netWorthGramsEq24k || 0).toFixed(2)} g 24K</td>
@@ -5692,12 +5727,14 @@ const App = {
         <div style="font-size: 0.78rem; font-weight: 800; color: #163e35; text-transform: uppercase; margin-bottom: 8px;">
           ESTADO DE RESULTADOS & UTILIDAD DE LA OPERACIÓN:
         </div>
-        <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; font-size: 0.76rem; color: #334155;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; font-size: 0.76rem; color: #334155;">
           <div><span style="display:block;color:#64748b;">Ventas Totales</span><strong class="mono">$${(res.totalSalesVolume || 0).toLocaleString('es-CO')}</strong></div>
-          <div><span style="display:block;color:#64748b;">Costo Ventas</span><strong class="mono">-$${(res.totalCostOfGoodsSold || 0).toLocaleString('es-CO')}</strong></div>
+          <div><span style="display:block;color:#64748b;">Costo Ventas</span><strong class="mono">${fmtNegCop(res.totalCostOfGoodsSold)}</strong></div>
           <div><span style="display:block;color:#64748b;">Utilidad Bruta (${(res.grossMarginPct || 0).toFixed(1)}%)</span><strong class="mono" style="color:${(res.grossProfit || 0) >= 0 ? '#15803d' : '#b91c1c'};">${fmtSignedCop(res.grossProfit)}</strong></div>
-          <div><span style="display:block;color:#64748b;">Gastos OPEX</span><strong class="mono" style="color:#b91c1c;">-$${(res.operatingExpenses || 0).toLocaleString('es-CO')}</strong></div>
+          ${(res.otherOperatingIncome || 0) > 0 ? `<div><span style="display:block;color:#64748b;">Otros Ingresos</span><strong class="mono" style="color:#15803d;">+$${(res.otherOperatingIncome || 0).toLocaleString('es-CO')}</strong></div>` : ''}
+          <div><span style="display:block;color:#64748b;">Gastos OPEX</span><strong class="mono" style="color:#b91c1c;">${fmtNegCop(res.operatingExpenses)}</strong></div>
           <div><span style="display:block;color:#64748b;">Utilidad Neta (${(res.netMarginPct || 0).toFixed(1)}%)</span><strong class="mono" style="color:${(res.netProfit || 0) >= 0 ? '#15803d' : '#b91c1c'};">${fmtSignedCop(res.netProfit)}</strong></div>
+          ${(res.profitWithdrawals || 0) > 0 ? `<div><span style="display:block;color:#64748b;">Retiros / Retenida</span><strong class="mono" style="color:#334155;">${fmtSignedCop(res.retainedEarnings)}</strong></div>` : ''}
         </div>
       </div>
 
@@ -5754,7 +5791,9 @@ const App = {
       otherOperatingIncome: 0,
       operatingExpenses: patrimonio.operatingExpenses || 0,
       netProfit: patrimonio.netProfit ?? (patrimonio.accumulatedProfitMargin || 0),
-      netMarginPct: 0
+      netMarginPct: 0,
+      profitWithdrawals: 0,
+      retainedEarnings: patrimonio.retainedEarnings ?? (patrimonio.accumulatedProfitMargin || 0)
     };
     const nowStr = (asOfDate ? new Date(asOfDate) : new Date()).toISOString().split('T')[0];
 
@@ -5804,18 +5843,22 @@ const App = {
     lines.push('3;TOTAL PATRIMONIO NETO;;' + (patrimonio.netWorth || 0) + ';Equivalente a ' + (patrimonio.netWorthGramsEq24k || 0) + ' g 24K');
     lines.push('3.1;Capital Social Inicial y Aportes Boveda;;' + (patrimonio.initialCapitalContribution || 0) + ';Fondo de apertura');
     lines.push('3.2;Utilidad Bruta en Remisiones;;' + (res.grossProfit || 0) + ';Margen bruto ' + (res.grossMarginPct || 0) + '%');
-    lines.push('3.3;Gastos Operativos (OPEX);;-' + (res.operatingExpenses || 0) + ';Egresos operativos');
+    if ((res.otherOperatingIncome || 0) > 0) lines.push('3.2b;Otros Ingresos Operativos;;' + (res.otherOperatingIncome || 0) + ';Excluye aportes de capital');
+    lines.push('3.3;Gastos Operativos (OPEX);;' + ((res.operatingExpenses || 0) > 0 ? '-' + res.operatingExpenses : '0') + ';Egresos operativos');
     lines.push('3.4;Utilidad Neta Acumulada;;' + (res.netProfit || 0) + ';Margen neto ' + (res.netMarginPct || 0) + '%');
+    if ((res.profitWithdrawals || 0) > 0) lines.push('3.5;Retiros de Utilidades y Utilidad Retenida;;-' + (res.profitWithdrawals || 0) + ';Retenida: ' + (res.retainedEarnings || 0));
 
     lines.push('');
     // Estado de Resultados
     lines.push('4;ESTADO DE RESULTADOS Y UTILIDAD;;;');
     lines.push('4.1;Ventas Totales (Despachos);' + (res.totalGramsSold || 0) + ' g;' + (res.totalSalesVolume || 0) + ';' + (res.ordersCount || 0) + ' remisiones');
-    lines.push('4.2;Costo de Mercancia Vendida;;-' + (res.totalCostOfGoodsSold || 0) + ';Costo ponderado oro y M.O.');
+    lines.push('4.2;Costo de Mercancia Vendida;;' + ((res.totalCostOfGoodsSold || 0) > 0 ? '-' + res.totalCostOfGoodsSold : '0') + ';Costo ponderado oro y M.O.');
     lines.push('4.3;Utilidad Bruta en Ventas;;' + (res.grossProfit || 0) + ';Margen ' + (res.grossMarginPct || 0) + '%');
     lines.push('4.4;Otros Ingresos Operativos;;' + (res.otherOperatingIncome || 0) + ';Excluye inyecciones de capital');
-    lines.push('4.5;Gastos Operativos (OPEX);;-' + (res.operatingExpenses || 0) + ';');
+    lines.push('4.5;Gastos Operativos (OPEX);;' + ((res.operatingExpenses || 0) > 0 ? '-' + res.operatingExpenses : '0') + ';');
     lines.push('4.6;UTILIDAD NETA REAL;;' + (res.netProfit || 0) + ';Margen neto ' + (res.netMarginPct || 0) + '%');
+    lines.push('4.7;Retiros de Utilidades / Socios;;' + ((res.profitWithdrawals || 0) > 0 ? '-' + res.profitWithdrawals : '0') + ';');
+    lines.push('4.8;UTILIDAD RETENIDA EN LA OPERACION;;' + (res.retainedEarnings || 0) + ';Utilidad neta menos retiros');
 
     lines.push('');
     // Verificación

@@ -2699,14 +2699,25 @@ app.get('/api/balance-general', (req, res) => {
 
   // Utilidad Neta Acumulada & Estado de Resultados
   const orders = db.orders || [];
+  const orderCost = o => {
+    if (o.totalCostAmount !== undefined && o.totalCostAmount !== null && o.totalCostAmount !== '' && Number.isFinite(Number(o.totalCostAmount))) {
+      return Number(o.totalCostAmount);
+    }
+    return (o.items || []).reduce((sum, it) => sum + Math.round((Number(it.weightGrams) || 0) * (Number(it.costPerGram) || 0)), 0);
+  };
+  const orderGrossMargin = o => {
+    if (o.grossMargin !== undefined && o.grossMargin !== null && o.grossMargin !== '' && Number.isFinite(Number(o.grossMargin))) {
+      return Number(o.grossMargin);
+    }
+    if (o.profitMargin !== undefined && o.profitMargin !== null && o.profitMargin !== '' && Number.isFinite(Number(o.profitMargin))) {
+      return Number(o.profitMargin);
+    }
+    return (Number(o.totalAmount) || 0) - orderCost(o);
+  };
   const totalSalesVolume = orders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
-  const totalCostOfGoodsSold = orders.reduce((acc, o) => acc + (Number(o.totalCostAmount) || 0), 0);
+  const totalCostOfGoodsSold = orders.reduce((acc, o) => acc + orderCost(o), 0);
   const totalGramsSold = Number(orders.reduce((acc, o) => acc + (Number(o.totalGrams) || 0), 0).toFixed(2));
-  const grossProfit = orders.reduce((acc, o) => acc + (
-    o.grossMargin !== undefined && o.grossMargin !== null
-      ? Number(o.grossMargin)
-      : (Number(o.profitMargin) || ((Number(o.totalAmount) || 0) - (Number(o.totalCostAmount) || 0)))
-  ), 0);
+  const grossProfit = orders.reduce((acc, o) => acc + orderGrossMargin(o), 0);
 
   const normCat = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const isCapitalInjection = m => m.type === 'ingreso' && (normCat(m.category).includes('capital') || normCat(m.category).includes('aporte'));

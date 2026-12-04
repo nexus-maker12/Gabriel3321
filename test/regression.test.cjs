@@ -498,4 +498,8 @@ test('Balance General calcula utilidad bruta, gastos OPEX, utilidad neta y retir
   assert.equal(r.retainedEarnings-before.retainedEarnings,1400);
   assert.equal(after.patrimonio.netProfit,r.netProfit);
   assert.equal(after.patrimonio.retainedEarnings,r.retainedEarnings);
+  assert.ok(Number.isFinite(r.avgProfitPerGram) && Number.isFinite(r.grossMarginPct) && Number.isFinite(r.netMarginPct));
+  if(after.patrimonio.netWorth>=r.retainedEarnings){
+    assert.equal(after.patrimonio.initialCapitalContribution+r.retainedEarnings,after.patrimonio.netWorth);
+  }
 });
