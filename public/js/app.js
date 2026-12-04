@@ -1024,7 +1024,7 @@ const App = {
     const retalRateInput=document.getElementById('pay-scrap-rate');
     if(retalRateInput && !this.dispatchCart.length) retalRateInput.value=this.rates.retal_oro18k_compra ?? 0;
     const puroRateInput=document.getElementById('pay-puro-rate');
-    if(puroRateInput && !this.dispatchCart.length && (!puroRateInput.value || Number(puroRateInput.value)===0)) {
+    if(puroRateInput && !this.dispatchCart.length) {
       puroRateInput.value=Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
     }
     this.applyDispatchSettlementModeUI();
@@ -1386,15 +1386,29 @@ const App = {
     const isPuroMode = this.dispatchSettlementMode === 'puro_mo';
     const cartGrams = Math.round(this.dispatchCart.reduce((acc, r) => acc + (Number(r.weightGrams) || 0), 0) * 100) / 100;
     const totalPesos = this.dispatchCart.reduce((acc, r) => acc + r.subtotal, 0);
-    const cash = Math.max(0, Math.round(parseFloat(document.getElementById('pay-cash-amount')?.value) || 0));
-    const transfer = Math.max(0, Math.round(parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0));
+    const rawCash = parseFloat(document.getElementById('pay-cash-amount')?.value) || 0;
+    const rawTransfer = parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0;
+    if (rawCash < 0 || rawTransfer < 0) {
+      alert('Los abonos en efectivo y transferencia no pueden ser negativos.');
+      return;
+    }
+    const cash = Math.round(rawCash);
+    const transfer = Math.round(rawTransfer);
 
     let paymentType = 'Contado';
     let paymentDetail;
 
     if (isPuroMode) {
-      const puroGrams = Math.round((parseFloat(document.getElementById('pay-puro-grams')?.value) || 0) * 100) / 100;
-      const puroRate = Math.round(parseFloat(document.getElementById('pay-puro-rate')?.value) || 0);
+      const rawPuroGrams = parseFloat(document.getElementById('pay-puro-grams')?.value) || 0;
+      const rawPuroRate = parseFloat(document.getElementById('pay-puro-rate')?.value) || 0;
+      const rawMoRate = parseFloat(document.getElementById('pay-mo-rate')?.value) || 0;
+      const rawMoTotal = parseFloat(document.getElementById('pay-mo-total')?.value) || 0;
+      if (rawPuroGrams < 0 || rawPuroRate < 0 || rawMoRate < 0 || rawMoTotal < 0) {
+        alert('Los valores de Oro Puro 24K y Mano de Obra no pueden ser negativos.');
+        return;
+      }
+      const puroGrams = Math.round(rawPuroGrams * 100) / 100;
+      const puroRate = Math.round(rawPuroRate);
       if (!(puroGrams > 0)) {
         alert('Ingresa los gramos de Oro Puro 24K recibidos que entran a bóveda.');
         return;
@@ -1403,8 +1417,8 @@ const App = {
         alert('Ingresa la tarifa de valoración ($/g) para el Oro Puro 24K recibido.');
         return;
       }
-      const moRateInput = Math.max(0, Math.round(parseFloat(document.getElementById('pay-mo-rate')?.value) || 0));
-      const moTotalInput = Math.max(0, Math.round(parseFloat(document.getElementById('pay-mo-total')?.value) || 0));
+      const moRateInput = Math.round(rawMoRate);
+      const moTotalInput = Math.round(rawMoTotal);
       const moTotal = this._lastDispatchMoEdited === 'total' ? moTotalInput : Math.round(cartGrams * moRateInput);
       const moRate = this._lastDispatchMoEdited === 'rate' ? moRateInput : (cartGrams > 0 ? Math.round(moTotal / cartGrams) : 0);
       const puroAmount = Math.round(puroGrams * puroRate);
@@ -1428,9 +1442,19 @@ const App = {
         creditAmount: credit
       };
     } else {
-      const scrapGrams = Math.round((parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0) * 100) / 100;
-      const scrapRate = parseFloat(document.getElementById('pay-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0);
+      const rawScrapGrams = parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0;
+      const rawScrapRate = parseFloat(document.getElementById('pay-scrap-rate')?.value ?? this.rates.retal_oro18k_compra ?? 0) || 0;
+      if (rawScrapGrams < 0 || rawScrapRate < 0) {
+        alert('Los valores del Retal 18K recibido no pueden ser negativos.');
+        return;
+      }
+      const scrapGrams = Math.round(rawScrapGrams * 100) / 100;
+      const scrapRate = rawScrapRate;
       const scrapAmount = Math.round(scrapGrams * scrapRate);
+      if (scrapGrams > 0 && !(scrapRate > 0)) {
+        alert('Define una tarifa de retal mayor que cero.');
+        return;
+      }
       if (scrapAmount + cash + transfer > totalPesos) {
         alert('Los pagos ingresados superan el valor total del despacho.');
         return;
@@ -1475,12 +1499,17 @@ const App = {
       if (res.success) {
         alert(`¡Remisión ${res.order.remisionNumber} generada con éxito!`);
         this.dispatchCart = [];
+        this._lastDispatchMoEdited = 'rate';
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
+        this.gastosData = null;
         for (const id of ['pay-scrap-grams', 'pay-puro-grams', 'pay-mo-rate', 'pay-mo-total', 'pay-cash-amount', 'pay-transfer-amount', 'despacho-notes']) {
           const el = document.getElementById(id);
           if (el) el.value = '';
         }
         this.setDispatchSettlementMode('normal');
         await this.refreshAllData();
+        this.render();
         this.showRemisionPrintModal(res.order);
       } else {
         alert('Error al generar remisión: ' + (res.message || 'Error desconocido'));
@@ -2545,10 +2574,13 @@ const App = {
       const creditAmt = isCredit ? o.totalAmount : (Number(detail.creditAmount) || 0);
 
       if (creditAmt > 0) {
+        const ledgerConcept = o.settlementMode === 'puro_mo'
+          ? `Cambio Puro 24K (${Number(detail.puroGoldGrams || 0).toFixed(2)}g) + M.O. pendiente · ${o.remisionNumber}`
+          : `Despacho mayorista ${o.remisionNumber} (${(o.totalGrams || 0).toFixed(2)}g oro)`;
         ledger.push({
           date: o.date,
           ref: o.remisionNumber,
-          concept: `Despacho mayorista ${o.remisionNumber} (${(o.totalGrams || 0).toFixed(2)}g oro)`,
+          concept: ledgerConcept,
           type: 'debito',
           grams: o.totalGrams || 0,
           debit: creditAmt,
@@ -3031,13 +3063,20 @@ const App = {
       const revBtn = canDelete
         ? `<button type="button" class="btn btn-secondary btn-sm" data-order-id="${safeId}" onclick="App.reverseRemision(this.dataset.orderId)" title="Reversar Remisión" style="color: var(--danger-accent);">Reversar</button>`
         : '';
+      const orderPay = order.paymentDetail || {};
+      const puroSubHtml = (order.settlementMode === 'puro_mo' || Number(orderPay.puroGoldGrams) > 0)
+        ? `<div style="font-size: 0.68rem; color: var(--gold-primary); font-weight: 600;">Puro 24K: ${Number(orderPay.puroGoldGrams || 0).toFixed(2)}g · M.O.: $${Number(orderPay.manoDeObraChargeAmount || 0).toLocaleString('es-CO')}</div>`
+        : '';
       return `
         <tr>
           <td class="mono" style="font-weight: 800; color: var(--gold-primary);">${escapeHTML(order.remisionNumber || 'REM')}</td>
           <td>${order.date ? new Date(order.date).toLocaleDateString('es-CO', {timeZone:'America/Bogota'}) : '-'}</td>
           <td><strong>${escapeHTML(order.clientName || 'Cliente')}</strong></td>
           <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">${totalGrams.toFixed(2)} g</td>
-          <td class="text-right mono" style="font-weight: 800; color: var(--text-headings);">$${totalAmt.toLocaleString('es-CO')}</td>
+          <td class="text-right mono" style="font-weight: 800; color: var(--text-headings);">
+            $${totalAmt.toLocaleString('es-CO')}
+            ${puroSubHtml}
+          </td>
           <td class="text-right mono" style="white-space: nowrap;">
             <div style="font-weight: 800; color: ${profitColor};">${profitText}</div>
             <div style="font-size: 0.7rem; color: var(--text-dim);">${marginPct}% · ${profitPerGramText}</div>
@@ -3228,13 +3267,13 @@ const App = {
       const moRateEl = document.getElementById('edit-rem-mo-rate');
       const moTotalEl = document.getElementById('edit-rem-mo-total');
       if (this._lastEditRemMoEdited === 'rate') {
-        moRate = Math.max(0, Math.round(parseFloat(moRateEl?.value) || 0));
+        moRate = Math.round(parseFloat(moRateEl?.value) || 0);
         moTotal = Math.round(totalGrams * moRate);
-        if (moTotalEl) moTotalEl.value = moTotal;
+        if (moTotalEl && moRateEl?.value !== '' && moRate >= 0) moTotalEl.value = moTotal;
       } else {
-        moTotal = Math.max(0, Math.round(parseFloat(moTotalEl?.value) || 0));
+        moTotal = Math.round(parseFloat(moTotalEl?.value) || 0);
         moRate = totalGrams > 0 ? Math.round(moTotal / totalGrams) : 0;
-        if (moRateEl) moRateEl.value = moRate;
+        if (moRateEl && moTotalEl?.value !== '' && moTotal >= 0) moRateEl.value = moRate;
       }
       totalAmount = puroAmount + moTotal;
     }
@@ -3270,7 +3309,7 @@ const App = {
     }
 
     const totals = this.recalcEditRemisionTotals();
-    if (totals.cash < 0 || totals.transfer < 0 || totals.scrapGrams < 0 || totals.scrapRate < 0 || totals.puroGrams < 0 || totals.puroRate < 0 || totals.moTotal < 0) {
+    if (totals.cash < 0 || totals.transfer < 0 || totals.scrapGrams < 0 || totals.scrapRate < 0 || totals.puroGrams < 0 || totals.puroRate < 0 || totals.moRate < 0 || totals.moTotal < 0) {
       alert('Los valores de liquidación no pueden ser negativos.');
       return;
     }
@@ -3352,7 +3391,8 @@ const App = {
     const order = (this.orders || []).find(o => o.id === orderId);
     if (!order) return;
 
-    const msg = `¿Reversar la remisión ${order.remisionNumber || ''} (${order.clientName || 'Cliente'}) por ${Number(order.totalGrams || 0).toFixed(2)} g ($${Number(order.totalAmount || 0).toLocaleString('es-CO')})?\n\nSe devolverán todos los gramos al inventario, se revertirán los pagos en Caja y se descontará el crédito en la cartera CxC del cliente.`;
+    const puroG = Number(order.paymentDetail?.puroGoldGrams || 0);
+    const msg = `¿Reversar la remisión ${order.remisionNumber || ''} (${order.clientName || 'Cliente'}) por ${Number(order.totalGrams || 0).toFixed(2)} g ($${Number(order.totalAmount || 0).toLocaleString('es-CO')})?\n\nSe devolverán todos los gramos al inventario, se revertirán los pagos en Caja y se descontará el crédito en la cartera CxC del cliente.${puroG > 0 ? `\nTambién se descontarán ${puroG.toFixed(2)} g de Oro Puro 24K de la Bóveda.` : ''}`;
     if (!confirm(msg)) return;
 
     this._reversingRemision = true;

@@ -698,17 +698,34 @@ test('Despacho en modalidad Cambio por Oro Puro 24K (Bóveda) + Mano de Obra: cr
   assert.equal(Number((await api('/api/puro')).data.puro.stockGrams),Math.round((puroBeforeGrams+32)*100)/100);
   assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli.id).currentDebtPesos,800000);
 
+  // No permite mezclar Retal 18K dentro de settlementMode: 'puro_mo'
+  const mixErr=await api('/api/orders','POST',{
+    clientId:cli.id,
+    settlementMode:'puro_mo',
+    items:[{itemId:item.id,weightGrams:10,pricePerGram:300000}],
+    paymentDetail:{cash:0,transfer:0,scrapGoldGrams:5,scrapGoldRate:200000,puroGoldGrams:7.5,puroGoldRate:380000,manoDeObraChargeAmount:200000}
+  });
+  assert.equal(mixErr.status,400);
+
   // Entregar todo el stock 24K a taller -> intentar reversar la remisión debe fallar con 400
   const stockNow=Number((await api('/api/puro')).data.puro.stockGrams);
   const deliv=await api('/api/puro/deliver','POST',{supplierId:sup.id,grams24k:stockNow,notes:'Entrega prueba bloqueo'});
   assert.equal(deliv.status,201);
   assert.equal((await api('/api/orders/'+ord.id,'DELETE')).status,400);
 
-  // Reversar la entrega al taller y luego reversar la remisión -> todo vuelve al estado inicial
+  // Reversar la entrega al taller; cambiar modalidad puro_mo -> normal sin enviar paymentDetail devuelve los 32g de Puro 24K
   assert.equal((await api('/api/puro/delivery/'+deliv.data.delivery.id,'DELETE')).status,200);
+  const toNormal=await api('/api/orders/'+ord.id,'PUT',{settlementMode:'normal'});
+  assert.equal(toNormal.status,200);
+  assert.equal(toNormal.data.order.settlementMode,'normal');
+  assert.equal(toNormal.data.order.paymentDetail.puroGoldGrams,0);
+  assert.equal(toNormal.data.order.totalAmount,12000000);
+  assert.equal(Number((await api('/api/puro')).data.puro.stockGrams),puroBeforeGrams);
+
+  // Reversar la remisión -> todo vuelve al estado inicial
   const rev=await api('/api/orders/'+ord.id,'DELETE');
   assert.equal(rev.status,200);
-  assert.equal(rev.data.puroReverted,32);
+  assert.equal(rev.data.puroReverted,0);
   assert.equal(Number((await api('/api/puro')).data.puro.stockGrams),puroBeforeGrams);
   assert.equal((await api('/api/items')).data.items.find(i=>i.id===item.id).weightGrams,100);
   assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli.id).currentDebtPesos,0);

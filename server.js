@@ -1876,9 +1876,20 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
   const rawSettlementMode = req.body.settlementMode !== undefined
     ? (req.body.settlementMode === 'puro_mo' ? 'puro_mo' : 'normal')
     : (existing.settlementMode === 'puro_mo' ? 'puro_mo' : 'normal');
-  const detail = req.body.paymentDetail !== undefined
-    ? domain.object(req.body.paymentDetail, 'Liquidación')
-    : (existing.paymentDetail || {});
+  let detail;
+  if (req.body.paymentDetail !== undefined) {
+    detail = domain.object(req.body.paymentDetail, 'Liquidación');
+  } else {
+    detail = { ...(existing.paymentDetail || {}) };
+    delete detail.creditAmount;
+    if (rawSettlementMode === 'normal' && existing.settlementMode === 'puro_mo') {
+      detail.puroGoldGrams = 0;
+      detail.puroGoldRate = 0;
+      detail.puroGoldAmount = 0;
+      detail.manoDeObraChargeRate = 0;
+      detail.manoDeObraChargeAmount = 0;
+    }
+  }
   const settlement = domain.resolveOrderSettlement({
     db,
     averages,
@@ -1901,20 +1912,13 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     domain.fail('No se puede reducir el Oro Puro 24K recibido porque parte de ese metal ya fue entregado a un taller.');
   }
 
-  for (const [itemId, weight] of requested) {
-    const item = db.items.find(i => i.id === itemId);
-    item.weightGrams = round2(item.weightGrams - weight);
-  }
-  if (puroDelta !== 0) {
-    if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
-    db.puro24k.stockGrams = round2(Math.max(0, (Number(db.puro24k.stockGrams) || 0) + puroDelta));
-  }
-
   if (creditAmount > 0 && !(averages.promedioNacional > 0)) {
     domain.fail('Define la tarifa nacional para calcular el equivalente de la cartera.');
   }
 
   const creditLimit = domain.number(newClient.creditLimitPesos, 'Cupo del cliente', { fallback: 0 });
+  let nextClientDebt = null;
+  let oldClientNextDebt = null;
   if (oldClient && newClient.id === oldClient.id) {
     const nextDebt = domain.money((Number(oldClient.currentDebtPesos) || 0) - oldCredit + creditAmount);
     if (nextDebt < 0) {
@@ -1923,24 +1927,37 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     if (creditAmount > oldCredit && nextDebt > creditLimit) {
       domain.fail('El nuevo saldo a crédito supera el cupo disponible del cliente.');
     }
-    newClient.currentDebtPesos = nextDebt;
-    newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(nextDebt / averages.promedioNacional) : 0;
+    nextClientDebt = nextDebt;
   } else {
     if (oldClient && oldCredit > 0) {
       const oldDebt = Number(oldClient.currentDebtPesos) || 0;
       if (oldCredit > oldDebt + 1e-6) {
         domain.fail('Esta remisión ya tiene abonos aplicados en el cliente anterior; reversa primero los abonos antes de cambiar de cliente.');
       }
-      oldClient.currentDebtPesos = domain.money(Math.max(0, oldDebt - oldCredit));
-      oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(oldClient.currentDebtPesos / averages.promedioNacional) : 0;
+      oldClientNextDebt = domain.money(Math.max(0, oldDebt - oldCredit));
     }
     const newNextDebt = domain.money((Number(newClient.currentDebtPesos) || 0) + creditAmount);
     if (creditAmount > 0 && newNextDebt > creditLimit) {
       domain.fail('El saldo a crédito supera el cupo disponible del nuevo cliente.');
     }
-    newClient.currentDebtPesos = newNextDebt;
-    newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(newNextDebt / averages.promedioNacional) : 0;
+    nextClientDebt = newNextDebt;
   }
+
+  // Apply inventory, vault and client mutations only after all validations pass
+  for (const [itemId, weight] of requested) {
+    const item = db.items.find(i => i.id === itemId);
+    item.weightGrams = round2(item.weightGrams - weight);
+  }
+  if (puroDelta !== 0) {
+    if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
+    db.puro24k.stockGrams = round2(Math.max(0, (Number(db.puro24k.stockGrams) || 0) + puroDelta));
+  }
+  if (oldClient && newClient.id !== oldClient.id && oldClientNextDebt !== null) {
+    oldClient.currentDebtPesos = oldClientNextDebt;
+    oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(oldClient.currentDebtPesos / averages.promedioNacional) : 0;
+  }
+  newClient.currentDebtPesos = nextClientDebt;
+  newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(nextClientDebt / averages.promedioNacional) : 0;
 
   db.orders[orderIdx] = {
     ...existing,
