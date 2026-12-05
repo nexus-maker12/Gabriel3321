@@ -2,8 +2,11 @@ const escapeHTML = value => AureaSafe.escapeHtml(value);
 // Áurea Mayoristas - Main Application Controller (Averaging & Dynamic Pricing Engine)
 const App = {
   clearSessionData() {
-    for(const key of ['items','clients','suppliers','orders','payments','categories','subcategories','paymentMethods','usersList','dispatchCart','modulesCatalog']) this[key]=[];
+    for(const key of ['items','clients','suppliers','orders','payments','categories','subcategories','paymentMethods','unregisteredPaymentMethods','usersList','dispatchCart','modulesCatalog']) this[key]=[];
     for(const key of ['stats','rates','averages','rolesCatalog','currentPermissions']) this[key]={};
+    this.paymentMethodTotals={totalIn:0,totalOut:0,totalBalance:0};
+    this.pmPeriod='todos';
+    this.activePmLedgerName='';
     this.puroData={stockGrams:0,purchases:[],deliveries:[]};
     this.balanceGeneralData=null;this.gastosData=null;
     this.dispatchSettlementMode='normal';this._lastDispatchMoEdited='rate';
@@ -15,7 +18,7 @@ const App = {
       '/api/items':['inventario','despacho','dashboard'], '/api/clients':['joyerias','cartera-clientes','cxc','despacho','remisiones','dashboard','cuadre-caja'],
       '/api/suppliers':['proveedores','cxp','puro','dashboard'], '/api/orders':['remisiones','cartera-clientes','despacho','dashboard','cuadre-caja'],
       '/api/payments':['cxc','cxp','cartera-clientes','dashboard','cuadre-caja'], '/api/puro':['puro'],
-      '/api/payment-methods':['metodos-pago','despacho','cxc','cxp','cuadre-caja','gastos-operativos'], '/api/categories':['inventario','despacho','puro'], '/api/subcategories':['inventario','despacho','puro']
+      '/api/payment-methods':['metodos-pago','despacho','cxc','cxp','cuadre-caja','gastos-operativos','puro'], '/api/categories':['inventario','despacho','puro'], '/api/subcategories':['inventario','despacho','puro']
     };
     if((options.method||'GET')==='GET' && this.currentUser && resources[url] && !resources[url].some(module=>this.hasPermission(module,'canView'))) return new Response(JSON.stringify({success:false}),{status:200,headers:{'Content-Type':'application/json'}});
     const headers = new Headers(options.headers || {});
@@ -47,6 +50,11 @@ const App = {
   suppliers: [],
   orders: [],
   payments: [],
+  paymentMethods: [],
+  unregisteredPaymentMethods: [],
+  paymentMethodTotals: { totalIn: 0, totalOut: 0, totalBalance: 0 },
+  pmPeriod: 'todos',
+  activePmLedgerName: '',
   categories: [],
   subcategories: [],
   categoriesModalTab: 'categories',
@@ -175,6 +183,8 @@ const App = {
       if (paymentsRes.success) this.payments = paymentsRes.payments;
       if (payMethodsRes && payMethodsRes.success) {
         this.paymentMethods = payMethodsRes.paymentMethods || [];
+        this.unregisteredPaymentMethods = payMethodsRes.unregisteredMethods || [];
+        this.paymentMethodTotals = payMethodsRes.totals || { totalIn: 0, totalOut: 0, totalBalance: 0 };
       }
       if (catRes && catRes.success) {
         this.categories = catRes.categories || [];
@@ -492,7 +502,7 @@ const App = {
     } else if (this.currentView === 'remisiones') {
       this.renderRemisionesList();
     } else if (this.currentView === 'metodos-pago') {
-      this.renderPaymentMethods();
+      this.loadPaymentMethodsSummary();
     } else if (this.currentView === 'cuadre-caja') {
       this.renderCuadreCaja();
     } else if (this.currentView === 'balance-general') {
@@ -1027,6 +1037,14 @@ const App = {
     if(puroRateInput && !this.dispatchCart.length) {
       puroRateInput.value=Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
     }
+    this.populateMonetaryMethodSelect(document.getElementById('pay-cash-method'), {
+      preferredType: 'Efectivo',
+      currentValue: this.dispatchCart.length ? document.getElementById('pay-cash-method')?.value : ''
+    });
+    this.populateMonetaryMethodSelect(document.getElementById('pay-transfer-method'), {
+      preferredType: 'Transferencia',
+      currentValue: this.dispatchCart.length ? document.getElementById('pay-transfer-method')?.value : ''
+    });
     this.applyDispatchSettlementModeUI();
     // Populate client selector
     const clientSelect = document.getElementById('despacho-client-select');
@@ -1394,6 +1412,8 @@ const App = {
     }
     const cash = Math.round(rawCash);
     const transfer = Math.round(rawTransfer);
+    const cashMethod = document.getElementById('pay-cash-method')?.value || '';
+    const transferMethod = document.getElementById('pay-transfer-method')?.value || '';
 
     let paymentType = 'Contado';
     let paymentDetail;
@@ -1431,6 +1451,8 @@ const App = {
       paymentDetail = {
         cash,
         transfer,
+        cashMethod,
+        transferMethod,
         scrapGoldGrams: 0,
         scrapGoldRate: 0,
         scrapGoldAmount: 0,
@@ -1465,6 +1487,8 @@ const App = {
       paymentDetail = {
         cash,
         transfer,
+        cashMethod,
+        transferMethod,
         scrapGoldGrams: scrapGrams,
         scrapGoldRate: scrapRate,
         scrapGoldAmount: scrapAmount,
@@ -1574,8 +1598,8 @@ const App = {
           <p class="thermal-receipt__total"><strong>Total: ${money(order.totalAmount)}</strong></p>
           ${Number(pay.puroGoldGrams) > 0 ? `<p>Oro Puro 24K (→ Bóveda): ${grams(pay.puroGoldGrams)} g × ${money(pay.puroGoldRate)}/g = ${money(pay.puroGoldAmount)}</p>` : ''}
           ${(isPuroMode || Number(pay.manoDeObraChargeAmount) > 0) ? `<p>Mano de Obra cobrada: ${money(pay.manoDeObraChargeAmount)}${Number(pay.manoDeObraChargeRate) > 0 ? ` (${money(pay.manoDeObraChargeRate)}/g)` : ''}</p>` : ''}
-          ${Number(pay.cash) > 0 ? `<p>Efectivo: ${money(pay.cash)}</p>` : ''}
-          ${Number(pay.transfer) > 0 ? `<p>Transferencia: ${money(pay.transfer)}</p>` : ''}
+          ${Number(pay.cash) > 0 ? `<p>${escapeHTML(pay.cashMethod || 'Efectivo')}: ${money(pay.cash)}</p>` : ''}
+          ${Number(pay.transfer) > 0 ? `<p>${escapeHTML(pay.transferMethod || 'Transferencia')}: ${money(pay.transfer)}</p>` : ''}
           ${Number(pay.scrapGoldGrams) > 0 ? `<p>Retal 18K: ${grams(pay.scrapGoldGrams)} g × ${money(pay.scrapGoldRate)}/g = ${money(pay.scrapGoldAmount)}</p>` : ''}
           ${Number(pay.creditAmount) > 0 ? `<p><strong>Saldo a cartera: ${money(pay.creditAmount)}</strong></p>` : ''}
         </section>
@@ -3147,6 +3171,14 @@ const App = {
     this._lastEditRemMoEdited = 'total';
     document.getElementById('edit-rem-cash').value = Number(detail.cash) || 0;
     document.getElementById('edit-rem-transfer').value = Number(detail.transfer) || 0;
+    this.populateMonetaryMethodSelect(document.getElementById('edit-rem-cash-method'), {
+      preferredType: 'Efectivo',
+      currentValue: detail.cashMethod || ''
+    });
+    this.populateMonetaryMethodSelect(document.getElementById('edit-rem-transfer-method'), {
+      preferredType: 'Transferencia',
+      currentValue: detail.transferMethod || ''
+    });
     document.getElementById('edit-rem-scrap-grams').value = Number(detail.scrapGoldGrams) || 0;
     document.getElementById('edit-rem-scrap-rate').value = Number(detail.scrapGoldRate) || Number(this.rates?.retal_oro18k_compra) || 0;
     const puroGramsEl = document.getElementById('edit-rem-puro-grams');
@@ -3327,6 +3359,9 @@ const App = {
       return;
     }
 
+    const editCashMethod = document.getElementById('edit-rem-cash-method')?.value || '';
+    const editTransferMethod = document.getElementById('edit-rem-transfer-method')?.value || '';
+
     const payload = {
       clientId: document.getElementById('edit-rem-client')?.value,
       settlementMode: totals.mode,
@@ -3339,6 +3374,8 @@ const App = {
         ? {
             cash: totals.cash,
             transfer: totals.transfer,
+            cashMethod: editCashMethod,
+            transferMethod: editTransferMethod,
             scrapGoldGrams: 0,
             scrapGoldRate: 0,
             puroGoldGrams: totals.puroGrams,
@@ -3349,6 +3386,8 @@ const App = {
         : {
             cash: totals.cash,
             transfer: totals.transfer,
+            cashMethod: editCashMethod,
+            transferMethod: editTransferMethod,
             scrapGoldGrams: Math.round(totals.scrapGrams * 100) / 100,
             scrapGoldRate: totals.scrapRate,
             puroGoldGrams: 0,
@@ -3434,33 +3473,109 @@ const App = {
     if (secRetal) secRetal.style.display = type === 'Retal Oro' ? 'block' : 'none';
   },
 
+  populateMonetaryMethodSelect(selectEl, { preferredType, currentValue, includeAllMonetary = false, appendMixto = false } = {}) {
+    if (!selectEl) return;
+    const active = (this.paymentMethods || []).filter(m => m.status === 'activo');
+    let filtered = includeAllMonetary
+      ? active.filter(m => m.type === 'Efectivo' || m.type === 'Transferencia')
+      : active.filter(m => m.type === preferredType);
+
+    if (filtered.length === 0 && !includeAllMonetary) {
+      filtered = active.filter(m => m.type === 'Efectivo' || m.type === 'Transferencia');
+    }
+
+    const fallbackList = preferredType === 'Efectivo'
+      ? [{ name: 'Efectivo en Caja Bóveda Principal (COP)', type: 'Efectivo', bank: '', isDefault: true }]
+      : (preferredType === 'Transferencia'
+          ? [{ name: 'Bancolombia Cuenta Corriente', type: 'Transferencia', bank: 'Bancolombia', isDefault: true }]
+          : [
+              { name: 'Efectivo en Caja Bóveda Principal (COP)', type: 'Efectivo', bank: '', isDefault: true },
+              { name: 'Bancolombia Cuenta Corriente', type: 'Transferencia', bank: 'Bancolombia', isDefault: false }
+            ]);
+
+    const source = filtered.length > 0 ? [...filtered] : [...fallbackList];
+    const cleanCurrent = String(currentValue || '').trim();
+    if (cleanCurrent && !source.some(m => String(m.name || '').trim().toLowerCase() === cleanCurrent.toLowerCase())) {
+      source.unshift({ name: cleanCurrent, type: preferredType || 'Cuenta', bank: '' });
+    }
+
+    let html = source.map(m => {
+      const extra = m.bank && m.bank !== m.name ? ` · ${escapeHTML(m.bank)}` : '';
+      return `<option value="${escapeHTML(m.name)}">${escapeHTML(m.name)}${extra}</option>`;
+    }).join('');
+
+    if (appendMixto) {
+      html += `<option value="Mixto">Pago Mixto (Efectivo + Oro/Transf)</option>`;
+    }
+
+    selectEl.innerHTML = html;
+
+    if (cleanCurrent) {
+      const matchedOpt = Array.from(selectEl.options).find(o => o.value.trim().toLowerCase() === cleanCurrent.toLowerCase());
+      if (matchedOpt) selectEl.value = matchedOpt.value;
+    } else {
+      const def = source.find(m => m.isDefault);
+      if (def) selectEl.value = def.name;
+    }
+  },
+
+  async loadPaymentMethodsSummary() {
+    const periodEl = document.getElementById('pm-period-filter');
+    if (periodEl) this.pmPeriod = periodEl.value || 'todos';
+    try {
+      const res = await this.apiFetch(`/api/payment-methods?period=${encodeURIComponent(this.pmPeriod || 'todos')}`).then(r => r.json());
+      if (res.success) {
+        this.paymentMethods = res.paymentMethods || [];
+        this.unregisteredPaymentMethods = res.unregisteredMethods || [];
+        this.paymentMethodTotals = res.totals || { totalIn: 0, totalOut: 0, totalBalance: 0 };
+      }
+    } catch (e) {
+      console.error('Error cargando resumen de medios de pago:', e);
+    }
+    this.renderPaymentMethods();
+  },
+
   renderPaymentMethods() {
     const grid = document.getElementById('pm-cards-grid');
     if (!grid) return;
 
     let list = [...(this.paymentMethods || [])];
+    const unreg = [...(this.unregisteredPaymentMethods || [])];
+    const totals = this.paymentMethodTotals || { totalIn: 0, totalOut: 0, totalBalance: 0 };
     const search = (document.getElementById('pm-search')?.value || '').toLowerCase();
     const typeFilter = document.getElementById('pm-type-filter')?.value || 'all';
+    const periodEl = document.getElementById('pm-period-filter');
+    if (periodEl && this.pmPeriod) periodEl.value = this.pmPeriod;
 
-    // Stats calculation
     const activeTransfer = list.filter(m => m.type === 'Transferencia' && m.status === 'activo').length;
     const activeCash = list.filter(m => m.type === 'Efectivo' && m.status === 'activo').length;
-    const activeCredit = list.filter(m => m.type === 'Credito' && m.status === 'activo').length;
-    const scrapActive = list.some(m => m.type === 'Retal Oro' && m.status === 'activo');
+    const activeAll = list.filter(m => m.status === 'activo').length;
 
-    const statTrans = document.getElementById('pm-stat-transfer');
+    const statIn = document.getElementById('pm-stat-total-in');
+    const statOut = document.getElementById('pm-stat-total-out');
+    const statBal = document.getElementById('pm-stat-total-balance');
+    const statActive = document.getElementById('pm-stat-active-count');
     const statTransSub = document.getElementById('pm-stat-transfer-sub');
-    const statCash = document.getElementById('pm-stat-cash');
-    const statCred = document.getElementById('pm-stat-credit');
-    const statScrap = document.getElementById('pm-stat-scrap');
+    const statCashSub = document.getElementById('pm-stat-cash-sub');
+    const statCreditSub = document.getElementById('pm-stat-credit-sub');
+    const statUnregSub = document.getElementById('pm-stat-unreg-sub');
 
-    if (statTrans) statTrans.innerText = activeTransfer;
+    if (statIn) statIn.innerText = `+$${(totals.totalIn || 0).toLocaleString('es-CO')}`;
+    if (statOut) statOut.innerText = `-$${(totals.totalOut || 0).toLocaleString('es-CO')}`;
+    if (statBal) {
+      const bal = totals.totalBalance || 0;
+      statBal.innerText = `${bal < 0 ? '-' : ''}$${Math.abs(bal).toLocaleString('es-CO')}`;
+      statBal.style.color = bal >= 0 ? '#38bdf8' : 'var(--danger-accent)';
+    }
+    if (statActive) statActive.innerText = activeAll;
     if (statTransSub) statTransSub.innerText = `${activeTransfer} cuenta${activeTransfer === 1 ? '' : 's'} bancaria${activeTransfer === 1 ? '' : 's'} activa${activeTransfer === 1 ? '' : 's'}`;
-    if (statCash) statCash.innerText = activeCash;
-    if (statCred) statCred.innerText = activeCredit;
-    if (statScrap) {
-      statScrap.innerText = scrapActive ? 'Habilitado' : 'Desactivado';
-      statScrap.style.color = scrapActive ? '#34d399' : '#f87171';
+    if (statCashSub) statCashSub.innerText = `${activeCash} caja${activeCash === 1 ? '' : 's'} de efectivo activa${activeCash === 1 ? '' : 's'}`;
+    if (statCreditSub) statCreditSub.innerText = 'Entradas − Salidas de efectivo y bancos';
+    if (statUnregSub) {
+      statUnregSub.innerText = unreg.length > 0
+        ? `${unreg.length} cuenta${unreg.length === 1 ? '' : 's'} histórica${unreg.length === 1 ? '' : 's'} sin ficha oficial`
+        : 'Todas las cuentas históricas están registradas';
+      statUnregSub.style.color = unreg.length > 0 ? 'var(--gold-primary)' : 'var(--text-dim)';
     }
 
     // Filter
@@ -3489,139 +3604,343 @@ const App = {
           <button class="btn btn-gold btn-sm" onclick="App.openNewPaymentMethodModal()">+ Registrar Nuevo Método</button>
         </div>
       `;
-      return;
-    }
+    } else {
+      grid.innerHTML = list.map(pm => {
+        const isTransfer = pm.type === 'Transferencia';
+        const isCredit = pm.type === 'Credito';
+        const isCash = pm.type === 'Efectivo';
+        const isScrap = pm.type === 'Retal Oro';
 
-    grid.innerHTML = list.map(pm => {
-      const isTransfer = pm.type === 'Transferencia';
-      const isCredit = pm.type === 'Credito';
-      const isCash = pm.type === 'Efectivo';
-      const isScrap = pm.type === 'Retal Oro';
+        const icon = isTransfer ? '' : (isCash ? '' : (isCredit ? '' : ''));
+        const badgeClass = isTransfer ? 'badge-italian' : (isCredit ? 'badge-nacional' : (isScrap ? 'badge-retal' : 'badge-bullion'));
+        const isActive = pm.status === 'activo';
+        const st = pm.stats || { totalIn: 0, totalOut: 0, balance: 0, txCount: 0 };
 
-      const icon = isTransfer ? '' : (isCash ? '' : (isCredit ? '' : ''));
-      const badgeClass = isTransfer ? 'badge-italian' : (isCredit ? 'badge-nacional' : (isScrap ? 'badge-retal' : 'badge-bullion'));
-      const isActive = pm.status === 'activo';
-
-      let detailsHtml = '';
-      if (isTransfer) {
-        detailsHtml = `
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Entidad:</span>
-            <span class="pm-detail-val">${escapeHTML(pm.bank || 'Banco')} (${escapeHTML(pm.accountType || 'Corriente')})</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">N° Cuenta:</span>
-            <span class="pm-detail-val mono">
-              ${escapeHTML(pm.accountNumber || 'S/N')}
-              ${pm.accountNumber ? `
-                <button class="pm-copy-btn" onclick="App.copyToClipboard('${escapeHTML(pm.accountNumber)}', '¡Número de cuenta copiado!')" title="Copiar cuenta">
-                   Copiar
-                </button>
-              ` : ''}
-            </span>
-          </div>
-          ${pm.accountHolder ? `
+        let detailsHtml = '';
+        if (isTransfer) {
+          detailsHtml = `
             <div class="pm-detail-item">
-              <span class="pm-detail-label">Titular:</span>
-              <span class="pm-detail-val">${escapeHTML(pm.accountHolder)}</span>
+              <span class="pm-detail-label">Entidad:</span>
+              <span class="pm-detail-val">${escapeHTML(pm.bank || 'Banco')} (${escapeHTML(pm.accountType || 'Corriente')})</span>
             </div>
-          ` : ''}
-          ${pm.documentId ? `
             <div class="pm-detail-item">
-              <span class="pm-detail-label">Documento:</span>
-              <span class="pm-detail-val mono" style="font-size: 0.78rem;">${escapeHTML(pm.documentId)}</span>
+              <span class="pm-detail-label">N° Cuenta:</span>
+              <span class="pm-detail-val mono">
+                ${escapeHTML(pm.accountNumber || 'S/N')}
+                ${pm.accountNumber ? `
+                  <button class="pm-copy-btn" onclick="App.copyToClipboard('${escapeHTML(pm.accountNumber)}', '¡Número de cuenta copiado!')" title="Copiar cuenta">
+                     Copiar
+                  </button>
+                ` : ''}
+              </span>
             </div>
-          ` : ''}
-        `;
-      } else if (isCredit) {
-        detailsHtml = `
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Plazo:</span>
-            <span class="pm-detail-val mono" style="color: var(--gold-light); font-weight: 800;">${pm.creditDays || 0} Días Calendario</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Recargo / Interés:</span>
-            <span class="pm-detail-val mono">${pm.surchargePercent > 0 ? `+${pm.surchargePercent}% mensual` : 'Sin recargo (0%)'}</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Condición:</span>
-            <span class="pm-detail-val" style="font-size: 0.75rem;">Requiere cupo aprobado</span>
-          </div>
-        `;
-      } else if (isCash) {
-        detailsHtml = `
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Sede / Ubicación:</span>
-            <span class="pm-detail-val">${escapeHTML(pm.accountHolder || 'Caja Central')}</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Moneda:</span>
-            <span class="pm-detail-val mono" style="color: var(--emerald-accent); font-weight: 700;">Pesos Colombianos (COP)</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Modalidad:</span>
-            <span class="pm-detail-val">Entrega física en mostrador</span>
-          </div>
-        `;
-      } else if (isScrap) {
-        detailsHtml = `
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Tipo Metal:</span>
-            <span class="pm-detail-val mono" style="color: var(--danger-accent); font-weight: 800;">Retal Oro 18K (Ley 750)</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Tasa Liquidación:</span>
-            <span class="pm-detail-val mono">$${(this.rates.retal_oro18k_compra ?? 0).toLocaleString('es-CO')}/g</span>
-          </div>
-          <div class="pm-detail-item">
-            <span class="pm-detail-label">Ensayo:</span>
-            <span class="pm-detail-val" style="font-size: 0.75rem;">Balanza hidrostática / Ácido</span>
-          </div>
-        `;
-      }
+            ${pm.accountHolder ? `
+              <div class="pm-detail-item">
+                <span class="pm-detail-label">Titular:</span>
+                <span class="pm-detail-val">${escapeHTML(pm.accountHolder)}</span>
+              </div>
+            ` : ''}
+            ${pm.documentId ? `
+              <div class="pm-detail-item">
+                <span class="pm-detail-label">Documento:</span>
+                <span class="pm-detail-val mono" style="font-size: 0.78rem;">${escapeHTML(pm.documentId)}</span>
+              </div>
+            ` : ''}
+          `;
+        } else if (isCredit) {
+          detailsHtml = `
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Plazo:</span>
+              <span class="pm-detail-val mono" style="color: var(--gold-light); font-weight: 800;">${pm.creditDays || 0} Días Calendario</span>
+            </div>
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Recargo / Interés:</span>
+              <span class="pm-detail-val mono">${pm.surchargePercent > 0 ? `+${pm.surchargePercent}% mensual` : 'Sin recargo (0%)'}</span>
+            </div>
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Condición:</span>
+              <span class="pm-detail-val" style="font-size: 0.75rem;">Requiere cupo aprobado</span>
+            </div>
+          `;
+        } else if (isCash) {
+          detailsHtml = `
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Sede / Ubicación:</span>
+              <span class="pm-detail-val">${escapeHTML(pm.cashLocation || pm.accountHolder || 'Caja Central')}</span>
+            </div>
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Moneda:</span>
+              <span class="pm-detail-val mono" style="color: var(--emerald-accent); font-weight: 700;">${escapeHTML(pm.currency || 'COP')}</span>
+            </div>
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Modalidad:</span>
+              <span class="pm-detail-val">Entrega física en mostrador</span>
+            </div>
+          `;
+        } else if (isScrap) {
+          detailsHtml = `
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Tipo Metal:</span>
+              <span class="pm-detail-val mono" style="color: var(--danger-accent); font-weight: 800;">Retal Oro 18K (Ley 750)</span>
+            </div>
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Tasa Liquidación:</span>
+              <span class="pm-detail-val mono">$${(this.rates.retal_oro18k_compra ?? 0).toLocaleString('es-CO')}/g</span>
+            </div>
+            <div class="pm-detail-item">
+              <span class="pm-detail-label">Ensayo:</span>
+              <span class="pm-detail-val" style="font-size: 0.75rem;">Balanza hidrostática / Ácido</span>
+            </div>
+          `;
+        }
 
-      return `
-        <div class="pm-card ${isActive ? '' : 'pm-inactive'}">
-          <div>
-            <div class="pm-card-header">
-              <div style="display: flex; gap: 12px; align-items: center;">
-                <div class="pm-icon-wrap">${icon}</div>
-                <div>
-                  <div class="pm-card-title">${escapeHTML(pm.name)}</div>
-                  <div class="pm-meta-row">
-                    <span class="ticker-badge ${badgeClass}">${escapeHTML(pm.type)}</span>
-                    ${pm.isDefault ? `<span class="ticker-badge badge-bullion" style="font-size: 0.68rem;"> Predeterminado</span>` : ''}
+        const safePmName = escapeHTML(pm.name);
+        const balColor = st.balance >= 0 ? 'var(--gold-primary)' : 'var(--danger-accent)';
+
+        return `
+          <div class="pm-card ${isActive ? '' : 'pm-inactive'}">
+            <div>
+              <div class="pm-card-header">
+                <div style="display: flex; gap: 12px; align-items: center;">
+                  <div class="pm-icon-wrap">${icon}</div>
+                  <div>
+                    <div class="pm-card-title">${safePmName}</div>
+                    <div class="pm-meta-row">
+                      <span class="ticker-badge ${badgeClass}">${escapeHTML(pm.type)}</span>
+                      ${pm.isDefault ? `<span class="ticker-badge badge-bullion" style="font-size: 0.68rem;"> Predeterminado</span>` : ''}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div class="pm-details-box">
-              ${detailsHtml}
-            </div>
+              ${!isCredit ? `
+                <div class="pm-flow-grid mono">
+                  <div class="pm-flow-cell">
+                    <span class="pm-flow-label">Entradas</span>
+                    <span class="pm-flow-val" style="color: var(--emerald-accent);">+$${Number(st.totalIn || 0).toLocaleString('es-CO')}</span>
+                  </div>
+                  <div class="pm-flow-cell">
+                    <span class="pm-flow-label">Salidas</span>
+                    <span class="pm-flow-val" style="color: var(--danger-accent);">-$${Number(st.totalOut || 0).toLocaleString('es-CO')}</span>
+                  </div>
+                  <div class="pm-flow-cell">
+                    <span class="pm-flow-label">Saldo</span>
+                    <span class="pm-flow-val" style="color: ${balColor};">${st.balance < 0 ? '-' : ''}$${Math.abs(Number(st.balance || 0)).toLocaleString('es-CO')}</span>
+                  </div>
+                </div>
+              ` : ''}
 
-            ${pm.instructions ? `
-              <div class="pm-instructions">
-                <strong>Nota:</strong> ${escapeHTML(pm.instructions)}
+              <div class="pm-details-box">
+                ${detailsHtml}
               </div>
-            ` : ''}
-          </div>
 
-          <div class="pm-card-footer">
-            <button class="pm-status-pill ${isActive ? 'pm-status-active' : 'pm-status-inactive'}" onclick="App.togglePaymentMethodStatus('${pm.id}')" title="Clic para alternar estado">
-              ${isActive ? '● Activo' : '○ Inactivo'}
-            </button>
+              ${pm.instructions ? `
+                <div class="pm-instructions">
+                  <strong>Nota:</strong> ${escapeHTML(pm.instructions)}
+                </div>
+              ` : ''}
+            </div>
 
-            <div style="display: flex; gap: 8px;">
-              <button class="btn btn-secondary btn-sm" onclick="App.openEditPaymentMethodModal('${pm.id}')" title="Editar Método de Pago">
-                 Editar
+            <div class="pm-card-footer">
+              <button class="pm-status-pill ${isActive ? 'pm-status-active' : 'pm-status-inactive'}" onclick="App.togglePaymentMethodStatus('${pm.id}')" title="Clic para alternar estado">
+                ${isActive ? '● Activo' : '○ Inactivo'}
               </button>
-              <button class="btn btn-secondary btn-icon btn-sm" onclick="App.deletePaymentMethod('${pm.id}')" title="Eliminar Método de Pago" style="color: #f87171;">Eliminar</button>
+
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-outline-gold btn-sm" data-method-name="${safePmName}" onclick="App.openPaymentMethodLedgerModal(this.dataset.methodName)" title="Ver entradas y salidas detalladas">
+                  Movimientos (${st.txCount || 0})
+                </button>
+                <button class="btn btn-secondary btn-sm" onclick="App.openEditPaymentMethodModal('${pm.id}')" title="Editar Método de Pago">
+                   Editar
+                </button>
+                <button class="btn btn-secondary btn-icon btn-sm" onclick="App.deletePaymentMethod('${pm.id}')" title="Eliminar Método de Pago" style="color: var(--danger-accent);">Eliminar</button>
+              </div>
             </div>
           </div>
-        </div>
-      `;
-    }).join('');
+        `;
+      }).join('');
+    }
+
+    // Render detected / historical payment methods not yet in official PaymentMethod list
+    const unregEl = document.getElementById('pm-unregistered-section');
+    if (unregEl) {
+      const visibleUnreg = unreg.filter(u =>
+        (typeFilter === 'all' || u.inferredType === typeFilter) &&
+        (!search || u.name.toLowerCase().includes(search))
+      );
+      if (visibleUnreg.length === 0) {
+        unregEl.style.display = 'none';
+        unregEl.innerHTML = '';
+      } else {
+        unregEl.style.display = 'block';
+        unregEl.innerHTML = `
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+            <div>
+              <h4 style="margin: 0; font-size: 0.98rem; color: var(--gold-primary);">Medios con movimientos en historial sin ficha registrada</h4>
+              <p style="margin: 2px 0 0 0; font-size: 0.78rem; color: var(--text-dim);">Regístralos como cuenta oficial (pudiendo cambiar el nombre) o unifícalos con una de tus cuentas registradas.</p>
+            </div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 10px;">
+            ${visibleUnreg.map(u => {
+              const safeUName = escapeHTML(u.name);
+              const ust = u.stats || {};
+              return `
+                <div class="pm-unregistered-row">
+                  <div>
+                    <div style="font-weight: 800; color: var(--text-headings); font-size: 0.92rem;">${safeUName}</div>
+                    <div style="font-size: 0.75rem; color: var(--text-dim);">Tipo detectado: <strong>${escapeHTML(u.inferredType)}</strong> · ${ust.txCount || 0} movimiento(s)</div>
+                  </div>
+                  <div class="mono" style="display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.82rem;">
+                    <span style="color: var(--emerald-accent); font-weight: 700;">Entradas: +$${Number(ust.totalIn || 0).toLocaleString('es-CO')}</span>
+                    <span style="color: var(--danger-accent); font-weight: 700;">Salidas: -$${Number(ust.totalOut || 0).toLocaleString('es-CO')}</span>
+                    <span style="color: var(--gold-primary); font-weight: 800;">Saldo: ${ust.balance < 0 ? '-' : ''}$${Math.abs(Number(ust.balance || 0)).toLocaleString('es-CO')}</span>
+                  </div>
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm" data-method-name="${safeUName}" onclick="App.openPaymentMethodLedgerModal(this.dataset.methodName)">Ver Movimientos</button>
+                    <button type="button" class="btn btn-outline-gold btn-sm" data-method-name="${safeUName}" onclick="App.openReassignPaymentMethodModal(this.dataset.methodName, 'register')">Registrar / Renombrar</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-method-name="${safeUName}" onclick="App.openReassignPaymentMethodModal(this.dataset.methodName, 'unify')">Unificar</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+    }
+  },
+
+  async openPaymentMethodLedgerModal(methodName) {
+    if (!methodName) return;
+    this.activePmLedgerName = methodName;
+    const titleEl = document.getElementById('pm-ledger-title');
+    if (titleEl) titleEl.innerText = `Movimientos: ${methodName}`;
+    const periodEl = document.getElementById('pm-ledger-period');
+    if (periodEl) periodEl.value = this.pmPeriod || 'todos';
+    this.openModal('modal-pm-ledger');
+    await this.loadPaymentMethodLedger();
+  },
+
+  async loadPaymentMethodLedger() {
+    const method = this.activePmLedgerName;
+    const tbody = document.getElementById('pm-ledger-tbody');
+    if (!method || !tbody) return;
+    const period = document.getElementById('pm-ledger-period')?.value || 'todos';
+    tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 24px; color: var(--text-dim);">Cargando movimientos...</td></tr>`;
+    try {
+      const res = await this.apiFetch(`/api/payment-methods/ledger?method=${encodeURIComponent(method)}&period=${encodeURIComponent(period)}`).then(r => r.json());
+      if (!res.success) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 24px; color: var(--danger-accent);">${escapeHTML(res.message || 'No se pudo cargar')}</td></tr>`;
+        return;
+      }
+      const s = res.summary || {};
+      const elIn = document.getElementById('pm-ledger-in');
+      const elOut = document.getElementById('pm-ledger-out');
+      const elBal = document.getElementById('pm-ledger-balance');
+      const elCnt = document.getElementById('pm-ledger-count');
+      if (elIn) elIn.innerText = `+$${Number(s.totalIn || 0).toLocaleString('es-CO')}`;
+      if (elOut) elOut.innerText = `-$${Number(s.totalOut || 0).toLocaleString('es-CO')}`;
+      if (elBal) {
+        elBal.innerText = `${s.balance < 0 ? '-' : ''}$${Math.abs(Number(s.balance || 0)).toLocaleString('es-CO')}`;
+        elBal.style.color = (s.balance || 0) >= 0 ? 'var(--gold-primary)' : 'var(--danger-accent)';
+      }
+      if (elCnt) elCnt.innerText = String(s.txCount || 0);
+
+      const items = res.items || [];
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 28px; color: var(--text-dim);">Sin movimientos registrados en este período para "${escapeHTML(method)}".</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map(it => {
+        const isIn = it.type === 'ingreso';
+        const dStr = it.date ? new Date(it.date).toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' }) : '-';
+        return `
+          <tr>
+            <td class="mono" style="white-space: nowrap; font-size: 0.78rem;">${dStr}</td>
+            <td><span class="stat-badge ${isIn ? 'pos' : 'neg'}">${isIn ? 'ENTRADA' : 'SALIDA'}</span></td>
+            <td>
+              <div style="font-weight: 700;">${escapeHTML(it.category || '')}</div>
+              <div style="font-size: 0.74rem; color: var(--text-dim);">${escapeHTML(it.description || '')}</div>
+            </td>
+            <td>${escapeHTML(it.entityName || '-')}</td>
+            <td class="mono" style="font-size: 0.78rem;">${escapeHTML(it.reference || '-')}</td>
+            <td class="text-right mono" style="font-weight: 800; color: ${isIn ? 'var(--emerald-accent)' : 'var(--danger-accent)'};">
+              ${isIn ? '+' : '-'}$${Number(it.amount || 0).toLocaleString('es-CO')}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (e) {
+      tbody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 24px; color: var(--danger-accent);">Error de red al consultar movimientos.</td></tr>`;
+    }
+  },
+
+  openReassignPaymentMethodModal(fromName, defaultMode = 'register') {
+    document.getElementById('pm-reassign-from-raw').value = fromName;
+    document.getElementById('pm-reassign-from').value = fromName;
+    document.getElementById('pm-reassign-title').innerText = `Gestionar: ${fromName}`;
+    document.getElementById('pm-reassign-mode').value = defaultMode;
+    document.getElementById('pm-reassign-new-name').value = fromName;
+    const unregItem = (this.unregisteredPaymentMethods || []).find(u => u.name === fromName);
+    document.getElementById('pm-reassign-type').value = unregItem?.inferredType || (/efectivo|caja/i.test(fromName) ? 'Efectivo' : 'Transferencia');
+    document.getElementById('pm-reassign-bank').value = /bancolombia/i.test(fromName) ? 'Bancolombia' : (/davivienda/i.test(fromName) ? 'Davivienda' : '');
+
+    const targetSel = document.getElementById('pm-reassign-target-select');
+    if (targetSel) {
+      const monetary = (this.paymentMethods || []).filter(m => m.type === 'Efectivo' || m.type === 'Transferencia');
+      targetSel.innerHTML = monetary.length > 0
+        ? monetary.map(m => `<option value="${escapeHTML(m.name)}">${escapeHTML(m.name)} (${escapeHTML(m.type)})</option>`).join('')
+        : `<option value="">-- Primero registra un método destino --</option>`;
+    }
+    this.onReassignModeChange();
+    this.openModal('modal-pm-reassign');
+  },
+
+  onReassignModeChange() {
+    const mode = document.getElementById('pm-reassign-mode')?.value || 'register';
+    const regEl = document.getElementById('pm-reassign-register-fields');
+    const uniEl = document.getElementById('pm-reassign-unify-fields');
+    if (regEl) regEl.style.display = mode === 'register' ? 'block' : 'none';
+    if (uniEl) uniEl.style.display = mode === 'unify' ? 'block' : 'none';
+  },
+
+  async submitReassignPaymentMethod() {
+    const fromName = document.getElementById('pm-reassign-from-raw')?.value || '';
+    const mode = document.getElementById('pm-reassign-mode')?.value || 'register';
+    const registerIfMissing = mode === 'register';
+    const toName = registerIfMissing
+      ? (document.getElementById('pm-reassign-new-name')?.value || '').trim()
+      : (document.getElementById('pm-reassign-target-select')?.value || '').trim();
+    if (!fromName || !toName) {
+      alert('Selecciona o ingresa el nombre del método destino.');
+      return;
+    }
+    const payload = {
+      fromName,
+      toName,
+      registerIfMissing,
+      type: document.getElementById('pm-reassign-type')?.value || 'Transferencia',
+      bank: (document.getElementById('pm-reassign-bank')?.value || '').trim()
+    };
+    try {
+      const res = await this.apiFetch('/api/payment-methods/reassign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(r => r.json());
+      if (res.success) {
+        alert(res.message || 'Movimientos actualizados.');
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
+        this.gastosData = null;
+        this.closeAllModals();
+        await this.refreshAllData();
+        await this.loadPaymentMethodsSummary();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo aplicar el cambio.'));
+      }
+    } catch (e) {
+      alert('Error de red al actualizar los movimientos.');
+    }
   },
 
   openNewPaymentMethodModal() {
@@ -3659,10 +3978,10 @@ const App = {
     document.getElementById('pm-account-num').value = pm.accountNumber || '';
     document.getElementById('pm-doc').value = pm.documentId || '';
     document.getElementById('pm-holder').value = pm.accountHolder || '';
-    document.getElementById('pm-credit-days').value = String(pm.creditDays || 15);
-    document.getElementById('pm-surcharge').value = String(pm.surchargePercent || 0);
-    document.getElementById('pm-cash-loc').value = pm.accountHolder || '';
-    document.getElementById('pm-cash-curr').value = 'COP';
+    document.getElementById('pm-credit-days').value = String(pm.creditDays ?? 0);
+    document.getElementById('pm-surcharge').value = String(pm.surchargePercent ?? 0);
+    document.getElementById('pm-cash-loc').value = pm.cashLocation || pm.accountHolder || '';
+    document.getElementById('pm-cash-curr').value = pm.currency || 'COP';
     document.getElementById('pm-instructions').value = pm.instructions || '';
     document.getElementById('pm-is-active').checked = pm.status === 'activo';
     document.getElementById('pm-is-default').checked = Boolean(pm.isDefault);
@@ -3688,9 +4007,11 @@ const App = {
     let documentId = '';
     let creditDays = 0;
     let surchargePercent = 0;
+    let cashLocation = '';
+    let currency = 'COP';
 
     if (type === 'Transferencia') {
-      bank = document.getElementById('pm-bank').value;
+      bank = document.getElementById('pm-bank').value.trim();
       accountType = document.getElementById('pm-account-type').value;
       accountNumber = document.getElementById('pm-account-num').value.trim();
       documentId = document.getElementById('pm-doc').value.trim();
@@ -3700,8 +4021,10 @@ const App = {
       surchargePercent = parseFloat(document.getElementById('pm-surcharge').value) || 0;
       accountHolder = 'Cartera Mayorista';
     } else if (type === 'Efectivo') {
-      accountHolder = document.getElementById('pm-cash-loc').value.trim() || 'Caja Principal';
-      accountType = document.getElementById('pm-cash-curr').value;
+      cashLocation = document.getElementById('pm-cash-loc').value.trim() || 'Caja Principal';
+      accountHolder = cashLocation;
+      currency = document.getElementById('pm-cash-curr').value || 'COP';
+      accountType = currency;
     } else if (type === 'Retal Oro') {
       accountType = 'Oro Ley 750';
       accountHolder = 'Bóveda de Recibo & Fundición';
@@ -3721,6 +4044,8 @@ const App = {
       documentId,
       creditDays,
       surchargePercent,
+      cashLocation,
+      currency,
       instructions,
       status,
       isDefault
@@ -3743,7 +4068,10 @@ const App = {
       }
 
       if (res.success) {
-        alert(id ? '¡Método de pago actualizado exitosamente!' : '¡Método de pago registrado exitosamente!');
+        alert(res.message || (id ? '¡Método de pago actualizado exitosamente!' : '¡Método de pago registrado exitosamente!'));
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
+        this.gastosData = null;
         this.closeAllModals();
         await this.refreshAllData();
         this.render();
@@ -3761,6 +4089,8 @@ const App = {
       if (res.success) {
         await this.refreshAllData();
         this.render();
+      } else {
+        alert('Error: ' + (res.message || 'No se pudo actualizar el estado.'));
       }
     } catch (e) {
       alert('Error al cambiar el estado del método de pago.');
@@ -3779,8 +4109,13 @@ const App = {
       const res = await this.apiFetch(`/api/payment-methods/${id}`, { method: 'DELETE' }).then(r => r.json());
       if (res.success) {
         alert(res.message || 'Método de pago eliminado.');
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
+        this.gastosData = null;
         await this.refreshAllData();
         this.render();
+      } else {
+        alert('No se pudo eliminar: ' + (res.message || 'Error inesperado.'));
       }
     } catch (e) {
       alert('Error al eliminar el método de pago.');
@@ -3825,6 +4160,10 @@ const App = {
     if (refEl) refEl.value = '';
     const notesEl = document.getElementById('compra-puro-notes');
     if (notesEl) notesEl.value = '';
+    this.populateMonetaryMethodSelect(document.getElementById('compra-puro-method'), {
+      preferredType: 'Transferencia',
+      includeAllMonetary: true
+    });
     this.openModal('modal-compra-puro');
   },
 
@@ -3843,6 +4182,11 @@ const App = {
     document.getElementById('compra-puro-cost').value = Number(purchase.costPerGram) || 0;
     const totalEl = document.getElementById('compra-puro-total');
     if (totalEl) totalEl.value = Number(purchase.totalCost) || '';
+    this.populateMonetaryMethodSelect(document.getElementById('compra-puro-method'), {
+      preferredType: 'Transferencia',
+      includeAllMonetary: true,
+      currentValue: purchase.paymentMethod || 'Transferencia Bancaria'
+    });
     document.getElementById('compra-puro-ref').value = purchase.invoiceRef || '';
     document.getElementById('compra-puro-notes').value = purchase.notes || '';
   },
@@ -3857,6 +4201,7 @@ const App = {
     const costPerGram = parseFloat(document.getElementById('compra-puro-cost').value) || 0;
     const totalRaw = document.getElementById('compra-puro-total')?.value;
     const supplierId = document.getElementById('compra-puro-supplier-select').value;
+    const paymentMethod = document.getElementById('compra-puro-method')?.value || '';
     const invoiceRef = document.getElementById('compra-puro-ref').value;
     const notes = document.getElementById('compra-puro-notes').value;
 
@@ -3865,7 +4210,7 @@ const App = {
       return;
     }
 
-    const payload = { grams, costPerGram, supplierId, invoiceRef, notes };
+    const payload = { grams, costPerGram, supplierId, paymentMethod, invoiceRef, notes };
     if (totalRaw !== undefined && totalRaw !== '' && Number(totalRaw) > 0) {
       payload.totalCost = Number(totalRaw);
     }
@@ -4151,14 +4496,10 @@ const App = {
 
     // Populate payment methods select dynamically
     const methodSelect = document.getElementById('abono-method-select');
-    if (methodSelect && this.paymentMethods && this.paymentMethods.length > 0) {
-      const activeMethods = this.paymentMethods.filter(m => m.status === 'activo');
-      methodSelect.innerHTML = activeMethods.map(m => {
-        const icon = m.type === 'Transferencia' ? '' : (m.type === 'Efectivo' ? '' : (m.type === 'Credito' ? '' : ''));
-        const extra = m.bank ? ` - ${escapeHTML(m.bank)}` : '';
-        return `<option value="${escapeHTML(m.name)}">${icon} ${escapeHTML(m.name)}${extra}</option>`;
-      }).join('') + `<option value="Mixto"> Pago Mixto (Efectivo + Oro/Transf)</option>`;
-    }
+    this.populateMonetaryMethodSelect(methodSelect, {
+      includeAllMonetary: true,
+      appendMixto: true
+    });
 
     // Reset and populate scrap inputs
     const scrapInput = document.getElementById('abono-scrap-grams');
@@ -4704,10 +5045,7 @@ const App = {
 
     // Populate method select
     const methodSelect = document.getElementById('mov-method');
-    if (methodSelect && this.paymentMethods && this.paymentMethods.length > 0) {
-      const active = this.paymentMethods.filter(m => m.status === 'activo');
-      methodSelect.innerHTML = active.map(m => `<option value="${m.name}">${m.name}</option>`).join('');
-    }
+    this.populateMonetaryMethodSelect(methodSelect, { includeAllMonetary: true });
 
     this.onMovTypeChange();
     this.openModal('modal-cash-movement');
@@ -6464,27 +6802,28 @@ const App = {
   populateGastosPaymentMethodDropdowns() {
     const selForm = document.getElementById('gasto-method');
     const selFilter = document.getElementById('gastos-filter-method');
-    const methods = (this.paymentMethods && this.paymentMethods.length > 0)
-      ? this.paymentMethods.filter(pm => pm.isActive !== false)
+    const activeMonetary = (this.paymentMethods || []).filter(pm => pm.status === 'activo' && (pm.type === 'Efectivo' || pm.type === 'Transferencia'));
+    const allMonetary = (this.paymentMethods || []).filter(pm => pm.type === 'Efectivo' || pm.type === 'Transferencia');
+    const methods = activeMonetary.length > 0
+      ? activeMonetary
       : [
-          { name: 'Efectivo en Caja Bóveda Principal (COP)', type: 'Caja' },
-          { name: 'Bancolombia Bóveda Operativa', type: 'Bancario' }
+          { name: 'Efectivo en Caja Bóveda Principal (COP)', type: 'Efectivo' },
+          { name: 'Bancolombia Cuenta Corriente', type: 'Transferencia' }
         ];
 
     if (selForm) {
       const currentVal = selForm.value;
-      selForm.innerHTML = methods
-        .map(pm => `<option value="${escapeHTML(pm.name)}">${escapeHTML(pm.name)} (${escapeHTML(pm.type || 'Cuenta')})</option>`)
-        .join('');
-      if (currentVal && Array.from(selForm.options).some(o => o.value === currentVal)) {
-        selForm.value = currentVal;
-      }
+      this.populateMonetaryMethodSelect(selForm, {
+        includeAllMonetary: true,
+        currentValue: currentVal
+      });
     }
 
     if (selFilter) {
       const currentVal = selFilter.value;
+      const filterList = allMonetary.length > 0 ? allMonetary : methods;
       let opts = '<option value="all">Todos los Medios / Cuentas</option>';
-      methods.forEach(pm => {
+      filterList.forEach(pm => {
         opts += `<option value="${escapeHTML(pm.name)}">${escapeHTML(pm.name)}</option>`;
       });
       selFilter.innerHTML = opts;

@@ -730,3 +730,154 @@ test('Despacho en modalidad Cambio por Oro Puro 24K (Bóveda) + Mano de Obra: cr
   assert.equal((await api('/api/items')).data.items.find(i=>i.id===item.id).weightGrams,100);
   assert.equal((await api('/api/clients')).data.clients.find(c=>c.id===cli.id).currentDebtPesos,0);
 });
+
+test('Gestión dinámica de métodos de pago: estadísticas, libro por medio, cascada al renombrar, unificación, eliminación y clasificación contable',async()=>{
+  const cuadreBefore=(await api('/api/cuadre-caja')).data.summary.inflowsBreakdown;
+
+  // 1. Crear cuenta bancaria personalizada, caja personalizada (sin la palabra "efectivo"/"caja") y método vacío para borrar
+  const pmBank=await api('/api/payment-methods','POST',{
+    name:'Cuenta Fredy Test',
+    type:'Transferencia',
+    bank:'Bancolombia',
+    accountType:'Corriente',
+    accountNumber:'123-456789-01'
+  });
+  assert.equal(pmBank.status,201);
+
+  const pmBox=await api('/api/payment-methods','POST',{
+    name:'Bóveda Norte',
+    type:'Efectivo',
+    cashLocation:'Sede Norte',
+    currency:'COP'
+  });
+  assert.equal(pmBox.status,201);
+
+  const pmUnused=await api('/api/payment-methods','POST',{
+    name:'Cuenta Sin Uso',
+    type:'Transferencia',
+    bank:'Davivienda'
+  });
+  assert.equal(pmUnused.status,201);
+
+  // Rechazar nombre duplicado (insensible a mayúsculas)
+  assert.equal((await api('/api/payment-methods','POST',{name:'cuenta fredy test',type:'Transferencia'})).status,400);
+
+  // 2. Despacho usando cashMethod y transferMethod explícitos + abono CxC + compra Puro 24K + gasto OPEX
+  const cli=await createClient(20000000);
+  const item=await createItem(50,200000);
+  const ord=await api('/api/orders','POST',{
+    clientId:cli.id,
+    items:[{itemId:item.id,weightGrams:20,pricePerGram:300000}],
+    paymentDetail:{
+      cash:1000000,
+      transfer:2000000,
+      cashMethod:'Bóveda Norte',
+      transferMethod:'Cuenta Fredy Test',
+      scrapGoldGrams:0,
+      scrapGoldRate:0,
+      creditAmount:3000000
+    }
+  });
+  assert.equal(ord.status,201);
+
+  const abn=await api('/api/payments','POST',{
+    type:'abono_cxc',
+    entityId:cli.id,
+    amountPesos:500000,
+    paymentMethod:'Cuenta Fredy Test',
+    reference:'TRF-PM-01'
+  });
+  assert.equal(abn.status,201);
+
+  const pur=await api('/api/puro/purchase','POST',{
+    grams:1,
+    costPerGram:350000,
+    totalCost:350000,
+    paymentMethod:'Cuenta Fredy Test',
+    invoiceRef:'FP-PM-01'
+  });
+  assert.equal(pur.status,201);
+
+  const mov=await api('/api/cash-movements','POST',{
+    type:'egreso',
+    category:'Gasto Operativo',
+    concept:'Mensajería asegurada prueba PM',
+    amount:100000,
+    method:'Bóveda Norte'
+  });
+  assert.equal(mov.status,201);
+
+  // 3. Verificar resumen y libro individual de cada método
+  const pmsRes=await api('/api/payment-methods');
+  assert.equal(pmsRes.status,200);
+  const bankSummary=pmsRes.data.paymentMethods.find(m=>m.id===pmBank.data.paymentMethod.id);
+  const boxSummary=pmsRes.data.paymentMethods.find(m=>m.id===pmBox.data.paymentMethod.id);
+  assert.equal(bankSummary.stats.totalIn,2500000);
+  assert.equal(bankSummary.stats.totalOut,350000);
+  assert.equal(bankSummary.stats.balance,2150000);
+  assert.equal(bankSummary.stats.txCount,3);
+
+  assert.equal(boxSummary.stats.totalIn,1000000);
+  assert.equal(boxSummary.stats.totalOut,100000);
+  assert.equal(boxSummary.stats.balance,900000);
+  assert.equal(boxSummary.stats.txCount,2);
+
+  const ledgerBank=await api('/api/payment-methods/ledger?method='+encodeURIComponent('Cuenta Fredy Test'));
+  assert.equal(ledgerBank.status,200);
+  assert.equal(ledgerBank.data.summary.totalIn,2500000);
+  assert.equal(ledgerBank.data.summary.totalOut,350000);
+  assert.equal(ledgerBank.data.items.length,3);
+
+  // 4. Cuadre de Caja y Balance General clasifican "Bóveda Norte" como caja/efectivo por su ficha
+  const cuadreMid=(await api('/api/cuadre-caja')).data.summary.inflowsBreakdown;
+  assert.equal(cuadreMid.cash-(cuadreBefore.cash||0),1000000);
+  assert.equal(cuadreMid.transfer-(cuadreBefore.transfer||0),2500000);
+
+  const balMid=(await api('/api/balance-general')).data;
+  const boxAccount=balMid.activos.disponible.cuentas.find(c=>c.name==='Bóveda Norte');
+  const bankAccount=balMid.activos.disponible.cuentas.find(c=>c.name==='Cuenta Fredy Test');
+  assert.equal(boxAccount?.type,'caja');
+  assert.equal(boxAccount?.balance,900000);
+  assert.equal(bankAccount?.type,'banco');
+  assert.equal(bankAccount?.balance,2150000);
+
+  // 5. Renombrar "Cuenta Fredy Test" -> "Cuenta Principal Renombrada": cascada en órdenes, abonos y compras de puro
+  const renamed=await api('/api/payment-methods/'+pmBank.data.paymentMethod.id,'PUT',{
+    name:'Cuenta Principal Renombrada',
+    bank:'Bancolombia'
+  });
+  assert.equal(renamed.status,200);
+  assert.equal(renamed.data.renamedMovements.totalUpdated,3);
+
+  const afterRenameList=await api('/api/payment-methods');
+  const renamedSummary=afterRenameList.data.paymentMethods.find(m=>m.id===pmBank.data.paymentMethod.id);
+  assert.equal(renamedSummary.name,'Cuenta Principal Renombrada');
+  assert.equal(renamedSummary.stats.totalIn,2500000);
+  assert.equal(renamedSummary.stats.totalOut,350000);
+  assert.equal(afterRenameList.data.unregisteredMethods.some(u=>u.name==='Cuenta Fredy Test'),false);
+
+  // 6. Unificar movimiento histórico desde método ad-hoc hacia "Bóveda Norte"
+  const adhocMov=await api('/api/cash-movements','POST',{
+    type:'ingreso',
+    category:'Cobro Extraordinario',
+    concept:'Reembolso caja menor histórico',
+    amount:250000,
+    method:'Caja Menor Antigua'
+  });
+  assert.equal(adhocMov.status,201);
+  assert.equal((await api('/api/payment-methods')).data.unregisteredMethods.some(u=>u.name==='Caja Menor Antigua'),true);
+
+  const unified=await api('/api/payment-methods/reassign','POST',{
+    fromName:'Caja Menor Antigua',
+    toName:'Bóveda Norte',
+    registerIfMissing:false
+  });
+  assert.equal(unified.status,200);
+  assert.equal(unified.data.reassignment.updatedMovements,1);
+  assert.equal(unified.data.unregisteredMethods.some(u=>u.name==='Caja Menor Antigua'),false);
+  assert.equal(unified.data.paymentMethods.find(m=>m.id===pmBox.data.paymentMethod.id).stats.balance,1150000);
+
+  // 7. Eliminar: bloquea con 400 si tiene movimientos y permite 200 si no tiene movimientos
+  assert.equal((await api('/api/payment-methods/'+pmBank.data.paymentMethod.id,'DELETE')).status,400);
+  assert.equal((await api('/api/payment-methods/'+pmUnused.data.paymentMethod.id,'DELETE')).status,200);
+});

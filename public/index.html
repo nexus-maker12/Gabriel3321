@@ -989,12 +989,14 @@
                      Abono en Efectivo Bóveda ($):
                   </label>
                   <input type="number" min="0" step="1" id="pay-cash-amount" class="form-control mono" placeholder="$ 0" style="font-size: 1.05rem; font-weight: 700;" oninput="App.calculatePaymentSettlement()">
+                  <select id="pay-cash-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;" title="Caja de efectivo que recibe el abono"></select>
                 </div>
                 <div>
                   <label class="form-label" style="font-size: 0.78rem; font-weight: 700;">
                      Abono en Transferencia ($):
                   </label>
                   <input type="number" min="0" step="1" id="pay-transfer-amount" class="form-control mono" placeholder="$ 0" style="font-size: 1.05rem; font-weight: 700;" oninput="App.calculatePaymentSettlement()">
+                  <select id="pay-transfer-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;" title="Cuenta bancaria que recibe la transferencia"></select>
                 </div>
               </div>
 
@@ -1416,51 +1418,59 @@
         </div>
 
         <!-- Metric KPI Cards -->
-        <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 24px;">
-          <div class="metric-card" style="border-left: 3px solid #38bdf8;">
-            <div class="metric-header">
-              <span class="metric-title">Transferencias Bancarias</span>
-              <span style="font-size: 1.2rem;"></span>
-            </div>
-            <div class="metric-value mono" id="pm-stat-transfer" style="color: #38bdf8;">0</div>
-            <div class="metric-sub" id="pm-stat-transfer-sub">Cuentas bancarias activas</div>
-          </div>
+        <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 24px;">
           <div class="metric-card" style="border-left: 3px solid #34d399;">
             <div class="metric-header">
-              <span class="metric-title">Cajas de Efectivo</span>
+              <span class="metric-title">Total Entradas (Medios)</span>
               <span style="font-size: 1.2rem;"></span>
             </div>
-            <div class="metric-value mono" id="pm-stat-cash" style="color: #34d399;">0</div>
-            <div class="metric-sub">Puntos de recaudo físico</div>
-          </div>
-          <div class="metric-card" style="border-left: 3px solid #b79b68;">
-            <div class="metric-header">
-              <span class="metric-title">Modalidades de Crédito</span>
-              <span style="font-size: 1.2rem;"></span>
-            </div>
-            <div class="metric-value mono" id="pm-stat-credit" style="color: #b79b68;">0</div>
-            <div class="metric-sub">Plazos configurados (días)</div>
+            <div class="metric-value mono" id="pm-stat-total-in" style="color: var(--emerald-accent);">$0</div>
+            <div class="metric-sub" id="pm-stat-transfer-sub">0 cuentas bancarias activas</div>
           </div>
           <div class="metric-card" style="border-left: 3px solid #f87171;">
             <div class="metric-header">
-              <span class="metric-title">Pago en Retal 18K</span>
+              <span class="metric-title">Total Salidas (Medios)</span>
               <span style="font-size: 1.2rem;"></span>
             </div>
-            <div class="metric-value mono" id="pm-stat-scrap" style="color: #f87171;">Activo</div>
-            <div class="metric-sub">Cruce con metal físico</div>
+            <div class="metric-value mono" id="pm-stat-total-out" style="color: var(--danger-accent);">$0</div>
+            <div class="metric-sub" id="pm-stat-cash-sub">0 cajas de efectivo activas</div>
+          </div>
+          <div class="metric-card" style="border-left: 3px solid #38bdf8;">
+            <div class="metric-header">
+              <span class="metric-title">Saldo Disponible Neto</span>
+              <span style="font-size: 1.2rem;"></span>
+            </div>
+            <div class="metric-value mono" id="pm-stat-total-balance" style="color: #38bdf8;">$0</div>
+            <div class="metric-sub" id="pm-stat-credit-sub">Entradas − Salidas en el período</div>
+          </div>
+          <div class="metric-card" style="border-left: 3px solid #b79b68;">
+            <div class="metric-header">
+              <span class="metric-title">Medios Registrados Activos</span>
+              <span style="font-size: 1.2rem;"></span>
+            </div>
+            <div class="metric-value mono" id="pm-stat-active-count" style="color: var(--gold-primary);">0</div>
+            <div class="metric-sub" id="pm-stat-unreg-sub">Sin cuentas pendientes por vincular</div>
           </div>
         </div>
 
         <!-- Filters & Search Toolbar -->
         <div style="display: flex; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
-          <div style="display: flex; gap: 12px; flex-wrap: wrap; flex: 1; max-width: 800px;">
-            <input type="text" id="pm-search" class="form-control" placeholder=" Buscar por banco, titular, cuenta, modalidad..." style="max-width: 420px;" oninput="App.renderPaymentMethods()">
-            <select id="pm-type-filter" class="form-control" style="max-width: 260px;" onchange="App.renderPaymentMethods()">
+          <div style="display: flex; gap: 12px; flex-wrap: wrap; flex: 1; max-width: 960px;">
+            <input type="text" id="pm-search" class="form-control" placeholder=" Buscar por nombre, banco, titular, cuenta..." style="max-width: 340px;" oninput="App.renderPaymentMethods()">
+            <select id="pm-type-filter" class="form-control" style="max-width: 240px;" onchange="App.renderPaymentMethods()">
               <option value="all">Todos los Métodos de Pago</option>
               <option value="Transferencia"> Transferencias Bancarias</option>
               <option value="Efectivo"> Efectivo / Cajas</option>
               <option value="Credito"> Crédito Mayorista</option>
               <option value="Retal Oro"> Retal de Oro 18K</option>
+            </select>
+            <select id="pm-period-filter" class="form-control" style="max-width: 210px;" onchange="App.loadPaymentMethodsSummary()">
+              <option value="todos">Flujo: Histórico Completo</option>
+              <option value="hoy">Flujo: Hoy</option>
+              <option value="semana">Flujo: Últimos 7 Días</option>
+              <option value="mes">Flujo: Este Mes</option>
+              <option value="mes_anterior">Flujo: Mes Anterior</option>
+              <option value="ano">Flujo: Este Año</option>
             </select>
           </div>
           <div style="color: var(--text-dim); font-size: 0.82rem;" id="pm-count-indicator">
@@ -1470,6 +1480,11 @@
 
         <!-- Payment Methods Cards Grid -->
         <div id="pm-cards-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 20px;">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Historical / Unregistered Payment Methods Detected in Ledger -->
+        <div id="pm-unregistered-section" class="pm-unregistered-banner" style="display: none;">
           <!-- Populated dynamically -->
         </div>
       </section>
@@ -2648,9 +2663,15 @@
             <input type="number" id="compra-puro-cost" class="form-control mono" placeholder="ej. 405000">
           </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Total Factura ($) <span style="font-size: 0.72rem; color: var(--text-dim);">(Opcional: se calcula automático si lo dejas vacío)</span>:</label>
-          <input type="number" min="0" id="compra-puro-total" class="form-control mono" placeholder="Calculado automáticamente (gramos × costo/g)">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Total Factura ($) <span style="font-size: 0.72rem; color: var(--text-dim);">(Opcional: se calcula automático si lo dejas vacío)</span>:</label>
+            <input type="number" min="0" id="compra-puro-total" class="form-control mono" placeholder="Calculado automáticamente (gramos × costo/g)">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Medio de Pago / Cuenta:</label>
+            <select id="compra-puro-method" class="form-control"></select>
+          </div>
         </div>
         <div class="form-row">
           <div class="form-group">
@@ -3329,16 +3350,18 @@
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Banco / Entidad Financiera:</label>
-              <select id="pm-bank" class="form-control">
-                <option value="Bancolombia">Bancolombia</option>
-                <option value="Davivienda">Davivienda</option>
-                <option value="Banco de Bogotá">Banco de Bogotá</option>
-                <option value="BBVA Colombia">BBVA Colombia</option>
-                <option value="Banco de Occidente">Banco de Occidente</option>
-                <option value="Nequi">Nequi</option>
-                <option value="Daviplata">Daviplata</option>
-                <option value="Otro">Otro Banco / Entidad</option>
-              </select>
+              <input type="text" id="pm-bank" list="pm-bank-list" class="form-control" placeholder="ej. Bancolombia, Davivienda, Nequi, Nu...">
+              <datalist id="pm-bank-list">
+                <option value="Bancolombia"></option>
+                <option value="Davivienda"></option>
+                <option value="Banco de Bogotá"></option>
+                <option value="BBVA Colombia"></option>
+                <option value="Banco de Occidente"></option>
+                <option value="Nequi"></option>
+                <option value="Daviplata"></option>
+                <option value="Nu Colombia"></option>
+                <option value="Otro"></option>
+              </datalist>
             </div>
             <div class="form-group">
               <label class="form-label">Tipo de Cuenta:</label>
@@ -3438,6 +3461,117 @@
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
         <button class="btn btn-gold" onclick="App.submitPaymentMethodForm()">Guardar Método de Pago</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Movimientos Detallados de un Medio de Pago -->
+  <div class="modal-overlay" id="modal-pm-ledger">
+    <div class="modal-card" style="max-width: 920px; width: 95vw;">
+      <div class="modal-header">
+        <h3 id="pm-ledger-title">Movimientos del Medio de Pago</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
+          <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+            <div>
+              <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Total Entradas</div>
+              <div class="mono" id="pm-ledger-in" style="font-size: 1.05rem; font-weight: 800; color: var(--emerald-accent);">$0</div>
+            </div>
+            <div>
+              <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Total Salidas</div>
+              <div class="mono" id="pm-ledger-out" style="font-size: 1.05rem; font-weight: 800; color: var(--danger-accent);">$0</div>
+            </div>
+            <div>
+              <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Saldo Neto</div>
+              <div class="mono" id="pm-ledger-balance" style="font-size: 1.05rem; font-weight: 800; color: var(--gold-primary);">$0</div>
+            </div>
+            <div>
+              <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Movimientos</div>
+              <div class="mono" id="pm-ledger-count" style="font-size: 1.05rem; font-weight: 800; color: var(--text-headings);">0</div>
+            </div>
+          </div>
+          <select id="pm-ledger-period" class="form-control" style="max-width: 210px;" onchange="App.loadPaymentMethodLedger()">
+            <option value="todos">Histórico Completo</option>
+            <option value="hoy">Hoy</option>
+            <option value="semana">Últimos 7 Días</option>
+            <option value="mes">Este Mes</option>
+            <option value="mes_anterior">Mes Anterior</option>
+            <option value="ano">Este Año</option>
+          </select>
+        </div>
+        <div class="table-responsive" style="max-height: 430px; overflow-y: auto;">
+          <table class="lux-table" style="font-size: 0.82rem; min-width: 680px;">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Tipo</th>
+                <th>Categoría / Concepto</th>
+                <th>Tercero</th>
+                <th>Referencia</th>
+                <th class="text-right">Monto ($)</th>
+              </tr>
+            </thead>
+            <tbody id="pm-ledger-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Registrar / Unificar Medio de Pago Histórico -->
+  <div class="modal-overlay" id="modal-pm-reassign">
+    <div class="modal-card" style="max-width: 560px;">
+      <div class="modal-header">
+        <h3 id="pm-reassign-title">Gestionar Medio Detectado</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="pm-reassign-from-raw" value="">
+        <div class="form-group">
+          <label class="form-label">Medio en historial:</label>
+          <input type="text" id="pm-reassign-from" class="form-control mono" readonly>
+        </div>
+        <div class="form-group">
+          <label class="form-label">¿Qué deseas hacer con estos movimientos?</label>
+          <select id="pm-reassign-mode" class="form-control" onchange="App.onReassignModeChange()">
+            <option value="register">Registrar como Método Oficial (y ajustar nombre)</option>
+            <option value="unify">Unificar / Mover movimientos a un método existente</option>
+          </select>
+        </div>
+        <div id="pm-reassign-register-fields">
+          <div class="form-group">
+            <label class="form-label">Nombre Oficial del Método:</label>
+            <input type="text" id="pm-reassign-new-name" class="form-control" placeholder="ej. Bancolombia Cuenta Principal">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Tipo:</label>
+              <select id="pm-reassign-type" class="form-control">
+                <option value="Transferencia">Transferencia Bancaria</option>
+                <option value="Efectivo">Efectivo / Caja</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Banco / Entidad (opcional):</label>
+              <input type="text" id="pm-reassign-bank" list="pm-bank-list" class="form-control" placeholder="ej. Bancolombia">
+            </div>
+          </div>
+        </div>
+        <div id="pm-reassign-unify-fields" style="display: none;">
+          <div class="form-group">
+            <label class="form-label">Mover todos los movimientos hacia:</label>
+            <select id="pm-reassign-target-select" class="form-control"></select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">Cancelar</button>
+        <button class="btn btn-gold" onclick="App.submitReassignPaymentMethod()">Aplicar Cambios</button>
       </div>
     </div>
   </div>
@@ -3615,10 +3749,12 @@
           <div class="form-group">
             <label class="form-label">Efectivo ($):</label>
             <input type="number" min="0" step="1" id="edit-rem-cash" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+            <select id="edit-rem-cash-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;"></select>
           </div>
           <div class="form-group">
             <label class="form-label">Transferencia Bancaria ($):</label>
             <input type="number" min="0" step="1" id="edit-rem-transfer" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+            <select id="edit-rem-transfer-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;"></select>
           </div>
         </div>
 

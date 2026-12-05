@@ -8,6 +8,7 @@ const PuroPurchaseSchema = new mongoose.Schema({
   grams: { type: Number, default: 0 },
   costPerGram: { type: Number, default: 0 },
   totalCost: { type: Number, default: 0 },
+  paymentMethod: { type: String, default: '' },
   invoiceRef: { type: String, default: 'S/N' },
   notes: { type: String, default: '' }
 }, { _id: false });

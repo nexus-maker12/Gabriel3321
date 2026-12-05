@@ -29,6 +29,8 @@ const OrderSchema = new mongoose.Schema({
   paymentDetail: {
     cash: { type: Number, default: 0 },
     transfer: { type: Number, default: 0 },
+    cashMethod: { type: String, default: '' },
+    transferMethod: { type: String, default: '' },
     scrapGoldGrams: { type: Number, default: 0 },
     scrapGoldRate: { type: Number, default: 0 },
     scrapGoldAmount: { type: Number, default: 0 },

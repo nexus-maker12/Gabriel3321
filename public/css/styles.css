@@ -1430,8 +1430,60 @@ h1, h2, h3, .font-cinzel {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-top: 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.pm-flow-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(183, 155, 104, 0.22);
+}
+
+.pm-flow-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pm-flow-label {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.pm-flow-val {
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.pm-unregistered-banner {
+  margin-top: 26px;
+  padding: 18px 20px;
+  border-radius: var(--radius-md);
+  background: rgba(183, 155, 104, 0.08);
+  border: 1px dashed rgba(183, 155, 104, 0.45);
+}
+
+.pm-unregistered-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .pm-copy-btn {
@@ -2661,6 +2713,24 @@ body.theme-light .pm-instructions strong {
 [data-theme="light"] .pm-card-footer,
 body.theme-light .pm-card-footer {
   border-top: 1px solid var(--border-subtle) !important;
+}
+
+[data-theme="light"] .pm-flow-grid,
+body.theme-light .pm-flow-grid {
+  background: #faf6ec !important;
+  border: 1px solid rgba(159, 129, 72, 0.32) !important;
+}
+
+[data-theme="light"] .pm-unregistered-banner,
+body.theme-light .pm-unregistered-banner {
+  background: #faf6ec !important;
+  border: 1px dashed rgba(159, 129, 72, 0.6) !important;
+}
+
+[data-theme="light"] .pm-unregistered-row,
+body.theme-light .pm-unregistered-row {
+  background: #ffffff !important;
+  border: 1px solid var(--border-medium) !important;
 }
 
 [data-theme="light"] .pm-copy-btn,

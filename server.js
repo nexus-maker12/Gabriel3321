@@ -819,6 +819,8 @@ app.post('/api/puro/purchase', asyncRoute(async (req,res) => {
     ? domain.money(domain.number(req.body.totalCost, 'Total factura', { positive: true }))
     : domain.money(grams * costPerGram);
 
+  const paymentMethod = domain.text(req.body.paymentMethod, 'Medio de pago', { fallback: '' }) || 'Transferencia Bancaria';
+
   const purchase = {
     id: 'pur-comp-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     date: new Date().toISOString(),
@@ -827,6 +829,7 @@ app.post('/api/puro/purchase', asyncRoute(async (req,res) => {
     grams,
     costPerGram,
     totalCost,
+    paymentMethod,
     invoiceRef: req.body.invoiceRef || 'S/N',
     notes: req.body.notes || 'Compra de granalla 24k pura'
   };
@@ -1015,6 +1018,9 @@ app.put('/api/puro/purchase/:id', asyncRoute(async (req, res) => {
     grams,
     costPerGram,
     totalCost,
+    paymentMethod: req.body.paymentMethod !== undefined
+      ? (domain.text(req.body.paymentMethod, 'Medio de pago', { fallback: '' }) || 'Transferencia Bancaria')
+      : (existing.paymentMethod || 'Transferencia Bancaria'),
     invoiceRef: req.body.invoiceRef !== undefined ? (domain.text(req.body.invoiceRef, 'Referencia') || 'S/N') : (existing.invoiceRef || 'S/N'),
     notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
   };
@@ -2123,10 +2129,248 @@ function ensurePaymentMethods(db) {
   return db.paymentMethods;
 }
 
+function normalizeMethodKey(name) {
+  return String(name || '').trim().toLowerCase();
+}
+
+function classifyMethodKind(methodName, db) {
+  const lower = normalizeMethodKey(methodName);
+  if (!lower) return 'caja';
+  if (lower.includes('retal') || lower.includes('metal') || lower.includes('puro')) return 'metal';
+  const matched = (db?.paymentMethods || []).find(pm => normalizeMethodKey(pm.name) === lower);
+  if (matched) {
+    if (matched.type === 'Efectivo') return 'caja';
+    if (matched.type === 'Transferencia') return 'banco';
+    if (matched.type === 'Retal Oro') return 'metal';
+    if (matched.type === 'Credito') return 'credito';
+  }
+  if (lower.includes('crédito') || lower.includes('credito')) return 'credito';
+  if (lower.includes('efectivo') || lower.includes('caja')) return 'caja';
+  return 'banco';
+}
+
+function renameMethodAcrossDB(db, fromName, toName) {
+  const fromClean = String(fromName || '').trim();
+  const toClean = String(toName || '').trim();
+  const fromKey = normalizeMethodKey(fromClean);
+  let updatedOrders = 0;
+  let updatedPayments = 0;
+  let updatedMovements = 0;
+  let updatedPurchases = 0;
+
+  if (!fromKey || !toClean || fromClean === toClean) {
+    return { updatedOrders, updatedPayments, updatedMovements, updatedPurchases, totalUpdated: 0 };
+  }
+
+  (db.orders || []).forEach(order => {
+    const d = order.paymentDetail;
+    if (!d) return;
+    let changed = false;
+    const effCashMethod = d.cashMethod || 'Efectivo en Caja Bóveda Principal (COP)';
+    if ((Number(d.cash) > 0 && normalizeMethodKey(effCashMethod) === fromKey) || (d.cashMethod && normalizeMethodKey(d.cashMethod) === fromKey)) {
+      d.cashMethod = toClean;
+      changed = true;
+    }
+    const effTransMethod = d.transferMethod || 'Bancolombia Cuenta Corriente';
+    if ((Number(d.transfer) > 0 && normalizeMethodKey(effTransMethod) === fromKey) || (d.transferMethod && normalizeMethodKey(d.transferMethod) === fromKey)) {
+      d.transferMethod = toClean;
+      changed = true;
+    }
+    if (changed) updatedOrders++;
+  });
+
+  (db.payments || []).forEach(pay => {
+    if (domain.isDispatchRetal(pay) || !['abono_cxc', 'pago_cxp'].includes(pay.type)) return;
+    const cash = Number(pay.amountPesos) || 0;
+    const resolved = /retal|mixto/i.test(pay.paymentMethod || '')
+      ? 'Efectivo en Caja Bóveda Principal (COP)'
+      : (pay.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)');
+    if (cash > 0 && normalizeMethodKey(resolved) === fromKey) {
+      pay.paymentMethod = toClean;
+      updatedPayments++;
+    } else if (pay.paymentMethod && normalizeMethodKey(pay.paymentMethod) === fromKey) {
+      pay.paymentMethod = toClean;
+      updatedPayments++;
+    }
+  });
+
+  (db.cashMovements || []).forEach(mov => {
+    const resolved = mov.method || mov.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)';
+    if (normalizeMethodKey(resolved) === fromKey) {
+      mov.method = toClean;
+      mov.paymentMethod = toClean;
+      updatedMovements++;
+    }
+  });
+
+  ((db.puro24k && db.puro24k.purchases) || []).forEach(pur => {
+    const resolved = pur.paymentMethod || 'Transferencia Bancaria';
+    if (normalizeMethodKey(resolved) === fromKey) {
+      pur.paymentMethod = toClean;
+      updatedPurchases++;
+    }
+  });
+
+  return {
+    updatedOrders,
+    updatedPayments,
+    updatedMovements,
+    updatedPurchases,
+    totalUpdated: updatedOrders + updatedPayments + updatedMovements + updatedPurchases
+  };
+}
+
+function computePaymentMethodSummaries(db, period = 'todos', startDate, endDate) {
+  const allLedger = compileCashLedger(db);
+  const filtered = domain.filterPeriod(allLedger, period, startDate, endDate);
+  const byKey = new Map();
+
+  filtered.forEach(item => {
+    if (item.type !== 'ingreso' && item.type !== 'egreso') return;
+    const methodName = String(item.method || 'Otros').trim() || 'Otros';
+    const key = normalizeMethodKey(methodName);
+    if (!byKey.has(key)) {
+      byKey.set(key, { name: methodName, totalIn: 0, totalOut: 0, balance: 0, txCount: 0, lastDate: null });
+    }
+    const acc = byKey.get(key);
+    const amt = Number(item.amount) || 0;
+    if (item.type === 'ingreso') {
+      acc.totalIn += amt;
+      acc.balance += amt;
+    } else {
+      acc.totalOut += amt;
+      acc.balance -= amt;
+    }
+    acc.txCount++;
+    if (item.date && (!acc.lastDate || new Date(item.date) > new Date(acc.lastDate))) {
+      acc.lastDate = item.date;
+    }
+  });
+
+  const registeredKeys = new Set();
+  const enrichedMethods = ensurePaymentMethods(db).map(pm => {
+    const key = normalizeMethodKey(pm.name);
+    registeredKeys.add(key);
+    const agg = byKey.get(key) || { totalIn: 0, totalOut: 0, balance: 0, txCount: 0, lastDate: null };
+    return {
+      ...pm,
+      stats: {
+        totalIn: agg.totalIn,
+        totalOut: agg.totalOut,
+        balance: agg.balance,
+        txCount: agg.txCount,
+        lastDate: agg.lastDate
+      }
+    };
+  });
+
+  const unregisteredMethods = [];
+  let totalIn = 0;
+  let totalOut = 0;
+  let totalBalance = 0;
+
+  byKey.forEach((agg, key) => {
+    const kind = classifyMethodKind(agg.name, db);
+    if (kind === 'caja' || kind === 'banco') {
+      totalIn += agg.totalIn;
+      totalOut += agg.totalOut;
+      totalBalance += agg.balance;
+      if (!registeredKeys.has(key)) {
+        unregisteredMethods.push({
+          name: agg.name,
+          inferredType: kind === 'caja' ? 'Efectivo' : 'Transferencia',
+          stats: {
+            totalIn: agg.totalIn,
+            totalOut: agg.totalOut,
+            balance: agg.balance,
+            txCount: agg.txCount,
+            lastDate: agg.lastDate
+          }
+        });
+      }
+    }
+  });
+
+  unregisteredMethods.sort((a, b) => Math.abs(b.stats.balance) - Math.abs(a.stats.balance));
+
+  return {
+    paymentMethods: enrichedMethods,
+    unregisteredMethods,
+    totals: { totalIn, totalOut, totalBalance }
+  };
+}
+
 app.get('/api/payment-methods', asyncRoute(async (req,res) => {
   const db = await getDB();
-  const paymentMethods = ensurePaymentMethods(db);
-  res.json({ success: true, paymentMethods });
+  ensurePaymentMethods(db);
+  const { period = 'todos', startDate, endDate } = req.query;
+  const summary = computePaymentMethodSummaries(db, period, startDate, endDate);
+  res.json({ success: true, ...summary });
+}));
+
+app.get('/api/payment-methods/ledger', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  const method = String(req.query.method || '').trim();
+  if (!method) return res.status(400).json({ success: false, message: 'Especifica el medio de pago a consultar.' });
+  const { period = 'todos', startDate, endDate } = req.query;
+  const key = normalizeMethodKey(method);
+  const allLedger = compileCashLedger(db);
+  const filtered = domain.filterPeriod(allLedger, period, startDate, endDate)
+    .filter(item => item.type !== 'credito_otorgado' && normalizeMethodKey(item.method) === key);
+
+  const summary = {
+    totalIn: filtered.filter(i => i.type === 'ingreso').reduce((s, i) => s + (Number(i.amount) || 0), 0),
+    totalOut: filtered.filter(i => i.type === 'egreso').reduce((s, i) => s + (Number(i.amount) || 0), 0),
+    balance: 0,
+    txCount: filtered.length
+  };
+  summary.balance = summary.totalIn - summary.totalOut;
+
+  res.json({ success: true, method, summary, items: [...filtered].reverse() });
+}));
+
+app.post('/api/payment-methods/reassign', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  ensurePaymentMethods(db);
+  const fromName = domain.text(req.body.fromName, 'Medio origen', { required: true });
+  const toName = domain.text(req.body.toName, 'Medio destino', { required: true });
+  const registerIfMissing = req.body.registerIfMissing === true;
+  const targetKey = normalizeMethodKey(toName);
+
+  const reassignment = renameMethodAcrossDB(db, fromName, toName);
+
+  if (registerIfMissing && !db.paymentMethods.some(pm => normalizeMethodKey(pm.name) === targetKey)) {
+    const inferredKind = classifyMethodKind(toName, db);
+    const chosenType = ['Transferencia', 'Efectivo', 'Credito', 'Retal Oro'].includes(req.body.type)
+      ? req.body.type
+      : (inferredKind === 'caja' ? 'Efectivo' : 'Transferencia');
+    db.paymentMethods.push({
+      id: 'pm-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
+      name: toName,
+      type: chosenType,
+      bank: domain.text(req.body.bank, 'Entidad', { fallback: '' }),
+      accountType: chosenType === 'Transferencia' ? 'Corriente' : '',
+      accountNumber: '',
+      accountHolder: chosenType === 'Efectivo' ? 'Caja Central' : '',
+      documentId: '',
+      creditDays: 0,
+      surchargePercent: 0,
+      cashLocation: '',
+      currency: 'COP',
+      instructions: '',
+      status: 'activo',
+      isDefault: false
+    });
+  }
+
+  await writeDB(db);
+  const summary = computePaymentMethodSummaries(db, 'todos');
+  res.json({
+    success: true,
+    reassignment,
+    ...summary,
+    message: `Movimientos actualizados de "${fromName}" a "${toName}" (${reassignment.totalUpdated} registro(s)).`
+  });
 }));
 
 app.post('/api/payment-methods', asyncRoute(async (req,res) => {
@@ -2143,6 +2387,8 @@ app.post('/api/payment-methods', asyncRoute(async (req,res) => {
     documentId,
     creditDays,
     surchargePercent,
+    cashLocation,
+    currency,
     instructions,
     status,
     isDefault
@@ -2152,9 +2398,14 @@ app.post('/api/payment-methods', asyncRoute(async (req,res) => {
     return res.status(400).json({ success: false, message: 'El nombre del método de pago es obligatorio.' });
   }
 
+  const cleanName = name.trim();
+  if (db.paymentMethods.some(m => normalizeMethodKey(m.name) === normalizeMethodKey(cleanName))) {
+    return res.status(400).json({ success: false, message: `Ya existe un método de pago llamado "${cleanName}".` });
+  }
+
   const newMethod = {
     id: 'pm-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-    name: name.trim(),
+    name: cleanName,
     type: type || 'Transferencia',
     bank: bank || '',
     accountType: accountType || '',
@@ -2163,6 +2414,8 @@ app.post('/api/payment-methods', asyncRoute(async (req,res) => {
     documentId: documentId || '',
     creditDays: Number(creditDays) || 0,
     surchargePercent: Number(surchargePercent) || 0,
+    cashLocation: cashLocation || '',
+    currency: currency || 'COP',
     instructions: instructions || '',
     status: status || 'activo',
     isDefault: Boolean(isDefault)
@@ -2181,7 +2434,7 @@ app.post('/api/payment-methods', asyncRoute(async (req,res) => {
 }));
 
 app.put('/api/payment-methods/:id', asyncRoute(async (req,res) => {
-  req.body=Object.fromEntries(Object.entries(req.body).filter(([key])=>["name","type","bank","accountType","accountNumber","accountHolder","documentId","creditDays","surchargePercent","instructions","status","isDefault"].includes(key)));
+  req.body=Object.fromEntries(Object.entries(req.body).filter(([key])=>["name","type","bank","accountType","accountNumber","accountHolder","documentId","creditDays","surchargePercent","cashLocation","currency","instructions","status","isDefault"].includes(key)));
   const db = await getDB();
   ensurePaymentMethods(db);
 
@@ -2191,6 +2444,14 @@ app.put('/api/payment-methods/:id', asyncRoute(async (req,res) => {
   }
 
   const existing = db.paymentMethods[idx];
+  const nextName = req.body.name !== undefined ? String(req.body.name || '').trim() : existing.name;
+  if (!nextName) {
+    return res.status(400).json({ success: false, message: 'El nombre del método de pago es obligatorio.' });
+  }
+  if (db.paymentMethods.some(m => m.id !== req.params.id && normalizeMethodKey(m.name) === normalizeMethodKey(nextName))) {
+    return res.status(400).json({ success: false, message: `Ya existe otro método de pago llamado "${nextName}".` });
+  }
+
   const isDefault = req.body.isDefault !== undefined ? Boolean(req.body.isDefault) : existing.isDefault;
 
   if (isDefault) {
@@ -2201,17 +2462,29 @@ app.put('/api/payment-methods/:id', asyncRoute(async (req,res) => {
     });
   }
 
+  const renamedMovements = nextName !== existing.name
+    ? renameMethodAcrossDB(db, existing.name, nextName)
+    : { totalUpdated: 0 };
+
   db.paymentMethods[idx] = {
     ...existing,
     ...req.body,
     id: existing.id,
+    name: nextName,
     creditDays: req.body.creditDays !== undefined ? Number(req.body.creditDays) : existing.creditDays,
     surchargePercent: req.body.surchargePercent !== undefined ? Number(req.body.surchargePercent) : existing.surchargePercent,
     isDefault
   };
 
   await writeDB(db);
-  res.json({ success: true, paymentMethod: db.paymentMethods[idx], message: 'Método de pago actualizado exitosamente.' });
+  res.json({
+    success: true,
+    paymentMethod: db.paymentMethods[idx],
+    renamedMovements,
+    message: renamedMovements.totalUpdated > 0
+      ? `Método de pago actualizado y ${renamedMovements.totalUpdated} movimiento(s) histórico(s) renombrados.`
+      : 'Método de pago actualizado exitosamente.'
+  });
 }));
 
 app.patch('/api/payment-methods/:id/toggle', asyncRoute(async (req,res) => {
@@ -2238,9 +2511,13 @@ app.delete('/api/payment-methods/:id', asyncRoute(async (req,res) => {
     return res.status(404).json({ success: false, message: 'Método de pago no encontrado.' });
   }
 
-  const baseMethods = ['pm-bancolombia-cte', 'pm-davivienda-aho', 'pm-efectivo-caja-boveda', 'pm-credito-15d', 'pm-credito-30d', 'pm-retal-oro18k'];
-  if (baseMethods.includes(method.id)) {
-    return res.status(400).json({ success: false, message: 'No se puede eliminar un método de pago fundamental del sistema. Puedes desactivarlo usando el botón de estado.' });
+  const targetKey = normalizeMethodKey(method.name);
+  const txCount = compileCashLedger(db).filter(item => item.type !== 'credito_otorgado' && normalizeMethodKey(item.method) === targetKey).length;
+  if (txCount > 0) {
+    return res.status(400).json({
+      success: false,
+      message: `No se puede eliminar "${method.name}" porque tiene ${txCount} movimiento(s) en el historial. Puedes editar su nombre, unificar sus movimientos o desactivarlo.`
+    });
   }
 
   db.paymentMethods = db.paymentMethods.filter(m => m.id !== req.params.id);
@@ -2269,7 +2546,7 @@ function compileCashLedger(db) {
         category: 'Venta Despacho (Efectivo)',
         entityType: 'cliente',
         entityName: clientName,
-        method: 'Efectivo en Caja Bóveda Principal (COP)',
+        method: detail.cashMethod || 'Efectivo en Caja Bóveda Principal (COP)',
         reference: order.remisionNumber || 'REM',
         description: `Cobro en efectivo por despacho mayorista ${order.remisionNumber || ''} (${order.totalGrams}g oro)`,
         amount: Number(detail.cash),
@@ -2288,7 +2565,7 @@ function compileCashLedger(db) {
         category: 'Venta Despacho (Transferencia)',
         entityType: 'cliente',
         entityName: clientName,
-        method: 'Bancolombia Cuenta Corriente',
+        method: detail.transferMethod || 'Bancolombia Cuenta Corriente',
         reference: order.remisionNumber || 'REM',
         description: `Transferencia bancaria recibida por despacho ${order.remisionNumber || ''} (${order.totalGrams}g oro)`,
         amount: Number(detail.transfer),
@@ -2378,7 +2655,7 @@ function compileCashLedger(db) {
       category: 'Compra Oro Puro 24K (Granalla)',
       entityType: 'proveedor',
       entityName: pur.supplierName || 'Fundición Andina Metales Preciosos 24K',
-      method: 'Transferencia Bancaria',
+      method: pur.paymentMethod || 'Transferencia Bancaria',
       reference: pur.invoiceRef || 'FAC-PURO',
       description: `Compra de ${pur.grams}g puro 24k @ $${Number(pur.costPerGram).toLocaleString('es-CO')}/g (${pur.notes || 'Granalla fina'})`,
       amount: Number(pur.totalCost) || (pur.grams * pur.costPerGram),
@@ -2469,13 +2746,10 @@ app.get('/api/cuadre-caja', (req, res) => {
   const totalCreditsIssued = filtered.filter(i => i.type === 'credito_otorgado').reduce((a, b) => a + b.amount, 0);
 
   // Inflows breakdown
-  const inflowCash = filtered.filter(i => i.type === 'ingreso' && (i.method || '').toLowerCase().includes('efectivo')).reduce((a, b) => a + b.amount, 0);
+  const inflowCash = filtered.filter(i => i.type === 'ingreso' && classifyMethodKind(i.method, db) === 'caja').reduce((a, b) => a + b.amount, 0);
   const inflowScrap = filtered.filter(i => i.type === 'ingreso' && (i.method || '').toLowerCase().includes('retal')).reduce((a, b) => a + b.amount, 0);
   const inflowPuro = filtered.filter(i => i.type === 'ingreso' && (i.method || '').toLowerCase().includes('puro')).reduce((a, b) => a + b.amount, 0);
-  const inflowTransfer = filtered.filter(i => {
-    const m = (i.method || '').toLowerCase();
-    return i.type === 'ingreso' && !m.includes('efectivo') && !m.includes('retal') && !m.includes('puro') && !m.includes('metal');
-  }).reduce((a, b) => a + b.amount, 0);
+  const inflowTransfer = filtered.filter(i => i.type === 'ingreso' && classifyMethodKind(i.method, db) === 'banco').reduce((a, b) => a + b.amount, 0);
   const inflowScrapGrams = filtered.filter(i => i.type === 'ingreso' && i.scrapGrams > 0).reduce((a, b) => a + b.scrapGrams, 0);
   const inflowPuroGrams = filtered.filter(i => i.type === 'ingreso' && (Number(i.puroGrams) || 0) > 0).reduce((a, b) => a + (Number(b.puroGrams) || 0), 0);
 
@@ -2853,16 +3127,16 @@ app.get('/api/balance-general', (req, res) => {
     }
   });
 
-  // Filter out physical scrap/puro metal accounts from liquid cash accounts to avoid double-counting with physical realizable inventory
+  // Filter out physical scrap/puro metal and credit accounts from liquid cash accounts to avoid double-counting with physical realizable inventory
   const liquidAccounts = Object.values(methodMap)
     .filter(acc => {
-      const lower = acc.name.toLowerCase();
-      return !lower.includes('retal') && !lower.includes('metal') && !lower.includes('puro');
+      const kind = classifyMethodKind(acc.name, db);
+      return kind === 'caja' || kind === 'banco';
     })
     .map(acc => ({
       name: acc.name,
       balance: acc.balance,
-      type: acc.name.toLowerCase().includes('efectivo') ? 'caja' : 'banco'
+      type: classifyMethodKind(acc.name, db) === 'caja' ? 'caja' : 'banco'
     }));
 
   const totalCashAndBanks = liquidAccounts.reduce((acc, a) => acc + a.balance, 0);
