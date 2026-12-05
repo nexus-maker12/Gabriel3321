@@ -880,4 +880,30 @@ test('Gestión dinámica de métodos de pago: estadísticas, libro por medio, ca
   // 7. Eliminar: bloquea con 400 si tiene movimientos y permite 200 si no tiene movimientos
   assert.equal((await api('/api/payment-methods/'+pmBank.data.paymentMethod.id,'DELETE')).status,400);
   assert.equal((await api('/api/payment-methods/'+pmUnused.data.paymentMethod.id,'DELETE')).status,200);
+
+  // 8. Cuenta con la palabra "Metales" registrada como Transferencia se clasifica como banco (no metal físico)
+  const pmMetales=await api('/api/payment-methods','POST',{name:'Cuenta Metales Charles',type:'Transferencia',bank:'Bancolombia'});
+  assert.equal(pmMetales.status,201);
+  const movMetales=await api('/api/cash-movements','POST',{type:'ingreso',category:'Cobro Extraordinario',concept:'Ingreso Cuenta Metales',amount:150000,method:'Cuenta Metales Charles'});
+  assert.equal(movMetales.status,201);
+  const balMet=(await api('/api/balance-general')).data;
+  const metAccount=balMet.activos.disponible.cuentas.find(c=>c.name==='Cuenta Metales Charles');
+  assert.equal(metAccount?.type,'banco');
+  assert.equal(metAccount?.balance,150000);
+
+  // 9. Validaciones: rechazar cambio de tipo a Credito/Retal si tiene movimientos, y rechazar reasignaciones inválidas/reservadas
+  assert.equal((await api('/api/payment-methods/'+pmMetales.data.paymentMethod.id,'PUT',{type:'Retal Oro'})).status,400);
+  assert.equal((await api('/api/payment-methods/reassign','POST',{fromName:'Cuenta Metales Charles',toName:'No Existe',registerIfMissing:false})).status,400);
+  assert.equal((await api('/api/payment-methods/reassign','POST',{fromName:'Cuenta Metales Charles',toName:'Retal de Oro 18K (Pago en Metal Físico)',registerIfMissing:true,type:'Transferencia'})).status,400);
+  assert.equal((await api('/api/payment-methods/reassign','POST',{fromName:'Retal de Oro 18K (Pago en Metal Físico)',toName:'Bóveda Norte',registerIfMissing:false})).status,400);
+
+  // 10. RBAC: rol comercial (solo despacho, sin metodos-pago ni cuadre-caja) no accede al libro por medio ni recibe balances globales
+  assert.equal((await api('/api/users','POST',{name:'Comercial PM',username:'compm',role:'comercial',password:'ComPm-2026!'})).status,201);
+  const comTok=(await login('compm','ComPm-2026!')).data.token;
+  assert.equal((await api('/api/payment-methods/ledger?method='+encodeURIComponent('Bóveda Norte'),'GET',undefined,comTok)).status,403);
+  const comPms=await api('/api/payment-methods','GET',undefined,comTok);
+  assert.equal(comPms.status,200);
+  assert.equal(comPms.data.totals,undefined);
+  assert.equal(comPms.data.unregisteredMethods,undefined);
+  assert.equal(comPms.data.paymentMethods.some(m=>m.name==='Bóveda Norte'),true);
 });

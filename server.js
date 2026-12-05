@@ -2133,10 +2133,17 @@ function normalizeMethodKey(name) {
   return String(name || '').trim().toLowerCase();
 }
 
+const ALLOWED_PM_TYPES = new Set(['Transferencia', 'Efectivo', 'Credito', 'Retal Oro']);
+const RESERVED_SYSTEM_METHOD_KEYS = new Set([
+  'retal de oro 18k (pago en metal físico)',
+  'oro puro 24k (pago en metal físico)',
+  'crédito mayorista',
+  'mixto'
+]);
+
 function classifyMethodKind(methodName, db) {
   const lower = normalizeMethodKey(methodName);
   if (!lower) return 'caja';
-  if (lower.includes('retal') || lower.includes('metal') || lower.includes('puro')) return 'metal';
   const matched = (db?.paymentMethods || []).find(pm => normalizeMethodKey(pm.name) === lower);
   if (matched) {
     if (matched.type === 'Efectivo') return 'caja';
@@ -2144,9 +2151,22 @@ function classifyMethodKind(methodName, db) {
     if (matched.type === 'Retal Oro') return 'metal';
     if (matched.type === 'Credito') return 'credito';
   }
+  if (lower.includes('retal') || lower.includes('metal') || lower.includes('puro')) return 'metal';
   if (lower.includes('crédito') || lower.includes('credito')) return 'credito';
   if (lower.includes('efectivo') || lower.includes('caja')) return 'caja';
   return 'banco';
+}
+
+function resolvePaymentMoneyMethod(pay, db) {
+  const raw = String(pay?.paymentMethod || '').trim();
+  const key = normalizeMethodKey(raw);
+  const registeredMonetary = (db?.paymentMethods || []).find(
+    pm => normalizeMethodKey(pm.name) === key && (pm.type === 'Efectivo' || pm.type === 'Transferencia')
+  );
+  if (registeredMonetary) return registeredMonetary.name;
+  return /retal|mixto/i.test(raw)
+    ? 'Efectivo en Caja Bóveda Principal (COP)'
+    : (raw || 'Efectivo en Caja Bóveda Principal (COP)');
 }
 
 function renameMethodAcrossDB(db, fromName, toName) {
@@ -2182,9 +2202,7 @@ function renameMethodAcrossDB(db, fromName, toName) {
   (db.payments || []).forEach(pay => {
     if (domain.isDispatchRetal(pay) || !['abono_cxc', 'pago_cxp'].includes(pay.type)) return;
     const cash = Number(pay.amountPesos) || 0;
-    const resolved = /retal|mixto/i.test(pay.paymentMethod || '')
-      ? 'Efectivo en Caja Bóveda Principal (COP)'
-      : (pay.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)');
+    const resolved = resolvePaymentMoneyMethod(pay, db);
     if (cash > 0 && normalizeMethodKey(resolved) === fromKey) {
       pay.paymentMethod = toClean;
       updatedPayments++;
@@ -2303,6 +2321,13 @@ function computePaymentMethodSummaries(db, period = 'todos', startDate, endDate)
 app.get('/api/payment-methods', asyncRoute(async (req,res) => {
   const db = await getDB();
   ensurePaymentMethods(db);
+  const perms = req.user?.role === 'superadmin' ? null : (db.roles?.[req.user?.role]?.permissions || {});
+  const canViewSummary = req.user?.role === 'superadmin'
+    || perms?.['metodos-pago']?.canView === true
+    || perms?.['cuadre-caja']?.canView === true;
+  if (!canViewSummary) {
+    return res.json({ success: true, paymentMethods: ensurePaymentMethods(db) });
+  }
   const { period = 'todos', startDate, endDate } = req.query;
   const summary = computePaymentMethodSummaries(db, period, startDate, endDate);
   res.json({ success: true, ...summary });
@@ -2337,16 +2362,39 @@ app.post('/api/payment-methods/reassign', asyncRoute(async (req, res) => {
   const registerIfMissing = req.body.registerIfMissing === true;
   const targetKey = normalizeMethodKey(toName);
 
-  const reassignment = renameMethodAcrossDB(db, fromName, toName);
+  const fromKind = classifyMethodKind(fromName, db);
+  if (fromKind === 'metal' || fromKind === 'credito') {
+    return res.status(400).json({ success: false, message: 'No se pueden reasignar movimientos de cuentas de metal físico o crédito.' });
+  }
+  if (RESERVED_SYSTEM_METHOD_KEYS.has(targetKey)) {
+    return res.status(400).json({ success: false, message: `El nombre "${toName}" está reservado por el sistema.` });
+  }
 
-  if (registerIfMissing && !db.paymentMethods.some(pm => normalizeMethodKey(pm.name) === targetKey)) {
-    const inferredKind = classifyMethodKind(toName, db);
-    const chosenType = ['Transferencia', 'Efectivo', 'Credito', 'Retal Oro'].includes(req.body.type)
+  const existingTarget = db.paymentMethods.find(pm => normalizeMethodKey(pm.name) === targetKey);
+  if (registerIfMissing) {
+    if (req.body.type !== undefined && !['Efectivo', 'Transferencia'].includes(req.body.type)) {
+      return res.status(400).json({ success: false, message: 'Solo se pueden registrar medios monetarios de tipo Efectivo o Transferencia.' });
+    }
+    if (existingTarget && !['Efectivo', 'Transferencia'].includes(existingTarget.type)) {
+      return res.status(400).json({ success: false, message: `El método destino "${existingTarget.name}" no es una cuenta monetaria (Efectivo/Transferencia).` });
+    }
+  } else {
+    if (!existingTarget || !['Efectivo', 'Transferencia'].includes(existingTarget.type)) {
+      return res.status(400).json({ success: false, message: 'Selecciona una cuenta de Efectivo o Transferencia existente para unificar los movimientos.' });
+    }
+  }
+
+  const canonicalToName = existingTarget ? existingTarget.name : toName;
+  const reassignment = renameMethodAcrossDB(db, fromName, canonicalToName);
+
+  if (registerIfMissing && !existingTarget) {
+    const inferredKind = classifyMethodKind(canonicalToName, db);
+    const chosenType = ['Transferencia', 'Efectivo'].includes(req.body.type)
       ? req.body.type
       : (inferredKind === 'caja' ? 'Efectivo' : 'Transferencia');
     db.paymentMethods.push({
       id: 'pm-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
-      name: toName,
+      name: canonicalToName,
       type: chosenType,
       bank: domain.text(req.body.bank, 'Entidad', { fallback: '' }),
       accountType: chosenType === 'Transferencia' ? 'Corriente' : '',
@@ -2355,7 +2403,7 @@ app.post('/api/payment-methods/reassign', asyncRoute(async (req, res) => {
       documentId: '',
       creditDays: 0,
       surchargePercent: 0,
-      cashLocation: '',
+      cashLocation: chosenType === 'Efectivo' ? 'Caja Central' : '',
       currency: 'COP',
       instructions: '',
       status: 'activo',
@@ -2369,7 +2417,7 @@ app.post('/api/payment-methods/reassign', asyncRoute(async (req, res) => {
     success: true,
     reassignment,
     ...summary,
-    message: `Movimientos actualizados de "${fromName}" a "${toName}" (${reassignment.totalUpdated} registro(s)).`
+    message: `Movimientos actualizados de "${fromName}" a "${canonicalToName}" (${reassignment.totalUpdated} registro(s)).`
   });
 }));
 
@@ -2399,14 +2447,22 @@ app.post('/api/payment-methods', asyncRoute(async (req,res) => {
   }
 
   const cleanName = name.trim();
-  if (db.paymentMethods.some(m => normalizeMethodKey(m.name) === normalizeMethodKey(cleanName))) {
+  const cleanKey = normalizeMethodKey(cleanName);
+  if (RESERVED_SYSTEM_METHOD_KEYS.has(cleanKey)) {
+    return res.status(400).json({ success: false, message: `El nombre "${cleanName}" está reservado por el sistema.` });
+  }
+  const cleanType = type || 'Transferencia';
+  if (!ALLOWED_PM_TYPES.has(cleanType)) {
+    return res.status(400).json({ success: false, message: 'Tipo de método de pago inválido.' });
+  }
+  if (db.paymentMethods.some(m => normalizeMethodKey(m.name) === cleanKey)) {
     return res.status(400).json({ success: false, message: `Ya existe un método de pago llamado "${cleanName}".` });
   }
 
   const newMethod = {
     id: 'pm-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     name: cleanName,
-    type: type || 'Transferencia',
+    type: cleanType,
     bank: bank || '',
     accountType: accountType || '',
     accountNumber: accountNumber || '',
@@ -2445,18 +2501,37 @@ app.put('/api/payment-methods/:id', asyncRoute(async (req,res) => {
 
   const existing = db.paymentMethods[idx];
   const nextName = req.body.name !== undefined ? String(req.body.name || '').trim() : existing.name;
+  const nextKey = normalizeMethodKey(nextName);
   if (!nextName) {
     return res.status(400).json({ success: false, message: 'El nombre del método de pago es obligatorio.' });
   }
-  if (db.paymentMethods.some(m => m.id !== req.params.id && normalizeMethodKey(m.name) === normalizeMethodKey(nextName))) {
+  if (RESERVED_SYSTEM_METHOD_KEYS.has(nextKey)) {
+    return res.status(400).json({ success: false, message: `El nombre "${nextName}" está reservado por el sistema.` });
+  }
+  if (db.paymentMethods.some(m => m.id !== req.params.id && normalizeMethodKey(m.name) === nextKey)) {
     return res.status(400).json({ success: false, message: `Ya existe otro método de pago llamado "${nextName}".` });
+  }
+
+  const nextType = req.body.type !== undefined ? req.body.type : existing.type;
+  if (!ALLOWED_PM_TYPES.has(nextType)) {
+    return res.status(400).json({ success: false, message: 'Tipo de método de pago inválido.' });
+  }
+  if (nextType !== existing.type && (nextType === 'Credito' || nextType === 'Retal Oro')) {
+    const existingKey = normalizeMethodKey(existing.name);
+    const txCount = compileCashLedger(db).filter(item => item.type !== 'credito_otorgado' && normalizeMethodKey(item.method) === existingKey).length;
+    if (txCount > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `No puedes cambiar el tipo de "${existing.name}" a "${nextType}" porque tiene ${txCount} movimiento(s) monetario(s) registrado(s).`
+      });
+    }
   }
 
   const isDefault = req.body.isDefault !== undefined ? Boolean(req.body.isDefault) : existing.isDefault;
 
   if (isDefault) {
     db.paymentMethods.forEach(m => {
-      if (m.id !== req.params.id && m.type === (req.body.type || existing.type)) {
+      if (m.id !== req.params.id && m.type === nextType) {
         m.isDefault = false;
       }
     });
@@ -2639,7 +2714,7 @@ function compileCashLedger(db) {
     const base={sourceType:'payment',sourceId:pay.id,date:pay.date,type:received?'ingreso':'egreso',category:received?'Abono Cartera Mayorista (CxC)':'Pago a Proveedor / Taller (CxP)',entityType:received?'cliente':'proveedor',entityName:pay.entityName||'',reference:pay.reference||'',description:pay.notes||'Abono registrado'};
     const cash=Number(pay.amountPesos)||0;
     const scrap=Number(pay.scrapGoldGrams ?? pay.scrapGrams)||0;
-    if(cash>0) ledger.push({...base,id:pay.id+'-money',method:/retal|mixto/i.test(pay.paymentMethod||'')?'Efectivo en Caja Bóveda Principal (COP)':pay.paymentMethod||'Efectivo en Caja Bóveda Principal (COP)',amount:cash,scrapGrams:0});
+    if(cash>0) ledger.push({...base,id:pay.id+'-money',method:resolvePaymentMoneyMethod(pay, db),amount:cash,scrapGrams:0});
     if(scrap>0) ledger.push({...base,id:pay.id+'-metal',method:'Retal de Oro 18K (Pago en Metal Físico)',amount:Number(pay.scrapGoldEquivalent)||Math.round(scrap*Number(pay.scrapGoldRate||0)),scrapGrams:scrap});
   });
 

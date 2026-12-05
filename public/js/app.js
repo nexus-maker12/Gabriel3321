@@ -3476,13 +3476,9 @@ const App = {
   populateMonetaryMethodSelect(selectEl, { preferredType, currentValue, includeAllMonetary = false, appendMixto = false } = {}) {
     if (!selectEl) return;
     const active = (this.paymentMethods || []).filter(m => m.status === 'activo');
-    let filtered = includeAllMonetary
+    const filtered = includeAllMonetary
       ? active.filter(m => m.type === 'Efectivo' || m.type === 'Transferencia')
       : active.filter(m => m.type === preferredType);
-
-    if (filtered.length === 0 && !includeAllMonetary) {
-      filtered = active.filter(m => m.type === 'Efectivo' || m.type === 'Transferencia');
-    }
 
     const fallbackList = preferredType === 'Efectivo'
       ? [{ name: 'Efectivo en Caja Bóveda Principal (COP)', type: 'Efectivo', bank: '', isDefault: true }]
@@ -3538,6 +3534,11 @@ const App = {
   renderPaymentMethods() {
     const grid = document.getElementById('pm-cards-grid');
     if (!grid) return;
+
+    const canEditPm = this.hasPermission('metodos-pago', 'canEdit');
+    const canDeletePm = this.hasPermission('metodos-pago', 'canDelete');
+    const newBtn = document.getElementById('pm-new-btn');
+    if (newBtn) newBtn.style.display = canEditPm ? '' : 'none';
 
     let list = [...(this.paymentMethods || [])];
     const unreg = [...(this.unregisteredPaymentMethods || [])];
@@ -3600,8 +3601,8 @@ const App = {
         <div class="empty-state-box">
           <div style="font-size: 2.2rem; margin-bottom: 12px;"></div>
           <h4 style="color: var(--text-headings); margin-bottom: 6px;">No se encontraron métodos de pago</h4>
-          <p style="font-size: 0.85rem; margin-bottom: 16px;">Prueba ajustando los filtros o registra uno nuevo.</p>
-          <button class="btn btn-gold btn-sm" onclick="App.openNewPaymentMethodModal()">+ Registrar Nuevo Método</button>
+          <p style="font-size: 0.85rem; margin-bottom: 16px;">Prueba ajustando los filtros${canEditPm ? ' o registra uno nuevo' : ''}.</p>
+          ${canEditPm ? `<button class="btn btn-gold btn-sm" onclick="App.openNewPaymentMethodModal()">+ Registrar Nuevo Método</button>` : ''}
         </div>
       `;
     } else {
@@ -3628,7 +3629,7 @@ const App = {
               <span class="pm-detail-val mono">
                 ${escapeHTML(pm.accountNumber || 'S/N')}
                 ${pm.accountNumber ? `
-                  <button class="pm-copy-btn" onclick="App.copyToClipboard('${escapeHTML(pm.accountNumber)}', '¡Número de cuenta copiado!')" title="Copiar cuenta">
+                  <button type="button" class="pm-copy-btn" data-copy-val="${escapeHTML(pm.accountNumber)}" onclick="App.copyToClipboard(this.dataset.copyVal, '¡Número de cuenta copiado!')" title="Copiar cuenta">
                      Copiar
                   </button>
                 ` : ''}
@@ -3742,18 +3743,16 @@ const App = {
             </div>
 
             <div class="pm-card-footer">
-              <button class="pm-status-pill ${isActive ? 'pm-status-active' : 'pm-status-inactive'}" onclick="App.togglePaymentMethodStatus('${pm.id}')" title="Clic para alternar estado">
-                ${isActive ? '● Activo' : '○ Inactivo'}
-              </button>
+              ${canEditPm
+                ? `<button class="pm-status-pill ${isActive ? 'pm-status-active' : 'pm-status-inactive'}" onclick="App.togglePaymentMethodStatus('${pm.id}')" title="Clic para alternar estado">${isActive ? '● Activo' : '○ Inactivo'}</button>`
+                : `<span class="pm-status-pill ${isActive ? 'pm-status-active' : 'pm-status-inactive'}" style="cursor: default;">${isActive ? '● Activo' : '○ Inactivo'}</span>`}
 
               <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                 <button type="button" class="btn btn-outline-gold btn-sm" data-method-name="${safePmName}" onclick="App.openPaymentMethodLedgerModal(this.dataset.methodName)" title="Ver entradas y salidas detalladas">
                   Movimientos (${st.txCount || 0})
                 </button>
-                <button class="btn btn-secondary btn-sm" onclick="App.openEditPaymentMethodModal('${pm.id}')" title="Editar Método de Pago">
-                   Editar
-                </button>
-                <button class="btn btn-secondary btn-icon btn-sm" onclick="App.deletePaymentMethod('${pm.id}')" title="Eliminar Método de Pago" style="color: var(--danger-accent);">Eliminar</button>
+                ${canEditPm ? `<button class="btn btn-secondary btn-sm" onclick="App.openEditPaymentMethodModal('${pm.id}')" title="Editar Método de Pago">Editar</button>` : ''}
+                ${canDeletePm ? `<button class="btn btn-secondary btn-icon btn-sm" onclick="App.deletePaymentMethod('${pm.id}')" title="Eliminar Método de Pago" style="color: var(--danger-accent);">Eliminar</button>` : ''}
               </div>
             </div>
           </div>
@@ -3797,8 +3796,8 @@ const App = {
                   </div>
                   <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                     <button type="button" class="btn btn-secondary btn-sm" data-method-name="${safeUName}" onclick="App.openPaymentMethodLedgerModal(this.dataset.methodName)">Ver Movimientos</button>
-                    <button type="button" class="btn btn-outline-gold btn-sm" data-method-name="${safeUName}" onclick="App.openReassignPaymentMethodModal(this.dataset.methodName, 'register')">Registrar / Renombrar</button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-method-name="${safeUName}" onclick="App.openReassignPaymentMethodModal(this.dataset.methodName, 'unify')">Unificar</button>
+                    ${canEditPm ? `<button type="button" class="btn btn-outline-gold btn-sm" data-method-name="${safeUName}" onclick="App.openReassignPaymentMethodModal(this.dataset.methodName, 'register')">Registrar / Renombrar</button>` : ''}
+                    ${canEditPm ? `<button type="button" class="btn btn-secondary btn-sm" data-method-name="${safeUName}" onclick="App.openReassignPaymentMethodModal(this.dataset.methodName, 'unify')">Unificar</button>` : ''}
                   </div>
                 </div>
               `;
@@ -3904,6 +3903,7 @@ const App = {
   },
 
   async submitReassignPaymentMethod() {
+    if (this._reassigningPaymentMethod) return;
     const fromName = document.getElementById('pm-reassign-from-raw')?.value || '';
     const mode = document.getElementById('pm-reassign-mode')?.value || 'register';
     const registerIfMissing = mode === 'register';
@@ -3921,6 +3921,7 @@ const App = {
       type: document.getElementById('pm-reassign-type')?.value || 'Transferencia',
       bank: (document.getElementById('pm-reassign-bank')?.value || '').trim()
     };
+    this._reassigningPaymentMethod = true;
     try {
       const res = await this.apiFetch('/api/payment-methods/reassign', {
         method: 'POST',
@@ -3940,6 +3941,8 @@ const App = {
       }
     } catch (e) {
       alert('Error de red al actualizar los movimientos.');
+    } finally {
+      this._reassigningPaymentMethod = false;
     }
   },
 
@@ -3973,7 +3976,7 @@ const App = {
     document.getElementById('modal-pm-title').innerText = `Editar Método: ${pm.name}`;
     document.getElementById('pm-name').value = pm.name || '';
     document.getElementById('pm-type').value = pm.type || 'Transferencia';
-    document.getElementById('pm-bank').value = pm.bank || 'Bancolombia';
+    document.getElementById('pm-bank').value = pm.bank || '';
     document.getElementById('pm-account-type').value = pm.accountType || 'Corriente';
     document.getElementById('pm-account-num').value = pm.accountNumber || '';
     document.getElementById('pm-doc').value = pm.documentId || '';
@@ -3991,6 +3994,7 @@ const App = {
   },
 
   async submitPaymentMethodForm() {
+    if (this._savingPaymentMethod) return;
     const id = document.getElementById('pm-id').value;
     const name = document.getElementById('pm-name').value.trim();
     const type = document.getElementById('pm-type').value;
@@ -4051,6 +4055,7 @@ const App = {
       isDefault
     };
 
+    this._savingPaymentMethod = true;
     try {
       let res;
       if (id) {
@@ -4080,6 +4085,8 @@ const App = {
       }
     } catch (e) {
       alert('Error de red al guardar el método de pago.');
+    } finally {
+      this._savingPaymentMethod = false;
     }
   },
 
@@ -7234,7 +7241,12 @@ const App = {
     if (catInput) catInput.value = exp.category || 'Gastos Varios & Caja Menor';
     if (conceptInput) conceptInput.value = exp.concept || '';
     if (amountInput) amountInput.value = exp.amount || '';
-    if (methodInput) methodInput.value = exp.method || exp.paymentMethod || '';
+    if (methodInput) {
+      this.populateMonetaryMethodSelect(methodInput, {
+        includeAllMonetary: true,
+        currentValue: exp.method || exp.paymentMethod || ''
+      });
+    }
     if (benInput) benInput.value = exp.beneficiary || exp.thirdParty || '';
     if (refInput) refInput.value = exp.reference || '';
     if (notesInput) notesInput.value = exp.notes || '';
