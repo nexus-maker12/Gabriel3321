@@ -420,7 +420,7 @@ const App = {
     if (cityElem) cityElem.value = '';
     const balSec = document.getElementById('newsup-balance-section');
     if (balSec) balSec.style.display = 'none';
-    for (const fieldId of ['newsup-puro-hands', 'newsup-mo-balance', 'newsup-due-pesos', 'newsup-due-grams']) {
+    for (const fieldId of ['newsup-puro-hands', 'newsup-mo-balance', 'newsup-due-pesos', 'newsup-due-grams', 'newsup-credit-balance']) {
       const el = document.getElementById(fieldId);
       if (el) el.value = '';
     }
@@ -829,13 +829,14 @@ const App = {
     // Render Talleres Held Gold Table
     const talleresBody = document.getElementById('puro-talleres-table-body');
     if (talleresBody) {
-      const talleres = (this.suppliers || []).filter(s => (s.puroInHandsGrams > 0) || (s.balanceManoDeObra > 0) || s.category.includes('Taller'));
+      const talleres = (this.suppliers || []).filter(s => (s.puroInHandsGrams > 0) || (s.balanceManoDeObra > 0) || (Number(s.creditBalancePesos) || 0) > 0 || s.category.includes('Taller'));
       if (talleres.length === 0) {
         talleresBody.innerHTML = `<tr><td colspan="6" class="text-center" style="padding: 20px;">No hay talleres con metal en su poder</td></tr>`;
       } else {
         talleresBody.innerHTML = talleres.map(t => {
           const puroHands = Number(t.puroInHandsGrams) || 0;
           const mercancia18k = puroHands > 0 ? Number((puroHands * 1.38).toFixed(2)) : 0;
+          const creditFav = Number(t.creditBalancePesos) || 0;
 
           return `
             <tr>
@@ -846,7 +847,10 @@ const App = {
                 ${mercancia18k.toFixed(2)} g
                 ${puroHands > 0 ? '<div style="font-size: 0.68rem; color: var(--text-dim); font-weight: normal;">(+38% liga)</div>' : ''}
               </td>
-              <td class="text-right mono" style="font-weight: 800; color: #f87171;">$${(t.balanceManoDeObra || 0).toLocaleString('es-CO')}</td>
+              <td class="text-right mono" style="font-weight: 800; color: ${creditFav > 0 ? '#34d399' : '#f87171'};">
+                $${(t.balanceManoDeObra || 0).toLocaleString('es-CO')}
+                ${creditFav > 0 ? `<div style="font-size: 0.72rem; color: #34d399;">Saldo a favor: +$${creditFav.toLocaleString('es-CO')}</div>` : ''}
+              </td>
               <td class="text-center">
                 <button class="btn btn-outline-gold btn-sm" onclick="App.openEntregaPuroModal('${t.id}')"> Entregar Puro</button>
                 <button class="btn btn-gold btn-sm" onclick="App.openRecepcionTallerModal('${t.id}')"> Recibir Joyería</button>
@@ -1935,6 +1939,7 @@ const App = {
 
     tableBody.innerHTML = list.map(sup => {
       const debtPesos = Number(sup.balanceDuePesos) || 0;
+      const creditFav = Number(sup.creditBalancePesos) || 0;
       const moRate = Number(sup.manoDeObraPerGram) || 0;
       const moBalance = Number(sup.balanceManoDeObra) || 0;
       const puroHands = Number(sup.puroInHandsGrams) || 0;
@@ -1968,12 +1973,16 @@ const App = {
             ${mercancia18k.toFixed(2)} g
             ${puroHands > 0 ? '<div style="font-size: 0.68rem; color: var(--text-dim); font-weight: normal;">(+38% liga)</div>' : ''}
           </td>
-          <td class="text-right mono" style="color: #f87171; font-weight: 700;">
-            $${moBalance.toLocaleString('es-CO')}
-            ${debtPesos !== moBalance ? `<div style="font-size: 0.68rem; color: var(--text-dim); font-weight: 600;">CxP total: $${debtPesos.toLocaleString('es-CO')}</div>` : ''}
+          <td class="text-right mono" style="color: ${creditFav > 0 ? '#34d399' : '#f87171'}; font-weight: 700;">
+            ${creditFav > 0
+              ? `<span style="color:#34d399;">+$${creditFav.toLocaleString('es-CO')}</span><div style="font-size: 0.68rem; color: #34d399; font-weight: 700;">Saldo a favor</div>`
+              : `$${moBalance.toLocaleString('es-CO')}${debtPesos !== moBalance ? `<div style="font-size: 0.68rem; color: var(--text-dim); font-weight: 600;">CxP total: $${debtPesos.toLocaleString('es-CO')}</div>` : ''}`}
           </td>
           <td class="text-center" style="white-space: nowrap;">
             <div class="table-actions">
+              <button class="btn btn-gold btn-sm" onclick="App.openAbonoModal('${sup.id}', 'cxp')" title="Registrar Abono / Pago a Proveedor">
+                 Abonar
+              </button>
               <button class="btn btn-outline-gold btn-sm" onclick="App.openEditSupplierBalanceModal('${sup.id}')" title="Editar Saldos CxP y Metal">
                  Saldos
               </button>
@@ -1993,7 +2002,7 @@ const App = {
     this.openModal('modal-new-supplier');
   },
 
-  bindSupplierBalanceSync(moEl, dueEl, initialSupplier) {
+  bindSupplierBalanceSync(moEl, dueEl, initialSupplier, creditEl = null) {
     if (!moEl || !dueEl) return;
     const baseMo = Number(initialSupplier?.balanceManoDeObra) || 0;
     const baseDue = Math.max(Number(initialSupplier?.balanceDuePesos) || 0, baseMo);
@@ -2001,6 +2010,7 @@ const App = {
     moEl.oninput = () => {
       const nextMo = Math.max(0, Number(moEl.value) || 0);
       dueEl.value = Math.round(otherDue + nextMo);
+      if (creditEl && nextMo > 0) creditEl.value = 0;
     };
     dueEl.oninput = () => {
       const nextDue = Math.max(0, Number(dueEl.value) || 0);
@@ -2008,7 +2018,17 @@ const App = {
       if (nextDue < currentMo) {
         moEl.value = Math.round(nextDue);
       }
+      if (creditEl && nextDue > 0) creditEl.value = 0;
     };
+    if (creditEl) {
+      creditEl.oninput = () => {
+        const nextCredit = Math.max(0, Number(creditEl.value) || 0);
+        if (nextCredit > 0) {
+          moEl.value = 0;
+          dueEl.value = 0;
+        }
+      };
+    }
   },
 
   openEditProveedorModal(id) {
@@ -2041,7 +2061,9 @@ const App = {
     if (duePesosElem) duePesosElem.value = Number(sup.balanceDuePesos) || 0;
     const dueGramsElem = document.getElementById('newsup-due-grams');
     if (dueGramsElem) dueGramsElem.value = Number(sup.balanceDueGrams) || 0;
-    this.bindSupplierBalanceSync(moBalElem, duePesosElem, sup);
+    const creditElem = document.getElementById('newsup-credit-balance');
+    if (creditElem) creditElem.value = Number(sup.creditBalancePesos) || 0;
+    this.bindSupplierBalanceSync(moBalElem, duePesosElem, sup, creditElem);
 
     const modal = document.getElementById('modal-new-supplier');
     if (modal) {
@@ -2079,11 +2101,13 @@ const App = {
           const moBalance = Number(document.getElementById('newsup-mo-balance')?.value ?? existing?.balanceManoDeObra ?? 0);
           const duePesos = Number(document.getElementById('newsup-due-pesos')?.value ?? existing?.balanceDuePesos ?? 0);
           const dueGrams = Number(document.getElementById('newsup-due-grams')?.value ?? existing?.balanceDueGrams ?? 0);
+          const creditBalance = Number(document.getElementById('newsup-credit-balance')?.value ?? existing?.creditBalancePesos ?? 0);
           const changed = existing && (
             puroHands !== (Number(existing.puroInHandsGrams) || 0) ||
             moBalance !== (Number(existing.balanceManoDeObra) || 0) ||
             duePesos !== (Number(existing.balanceDuePesos) || 0) ||
-            dueGrams !== (Number(existing.balanceDueGrams) || 0)
+            dueGrams !== (Number(existing.balanceDueGrams) || 0) ||
+            creditBalance !== (Number(existing.creditBalancePesos) || 0)
           );
           if (changed) {
             const balRes = await this.apiFetch(`/api/suppliers/${id}/balance`, {
@@ -2093,7 +2117,8 @@ const App = {
                 puroInHandsGrams: puroHands,
                 balanceManoDeObra: moBalance,
                 balanceDuePesos: duePesos,
-                balanceDueGrams: dueGrams
+                balanceDueGrams: dueGrams,
+                creditBalancePesos: creditBalance
               })
             }).then(r => r.json());
             if (!balRes.success) {
@@ -2132,10 +2157,12 @@ const App = {
     document.getElementById('edit-sup-bal-puro').value = Number(sup.puroInHandsGrams) || 0;
     const moEl = document.getElementById('edit-sup-bal-mo');
     const dueEl = document.getElementById('edit-sup-bal-due-pesos');
+    const creditEl = document.getElementById('edit-sup-bal-credit');
     moEl.value = Number(sup.balanceManoDeObra) || 0;
     dueEl.value = Number(sup.balanceDuePesos) || 0;
     document.getElementById('edit-sup-bal-due-grams').value = Number(sup.balanceDueGrams) || 0;
-    this.bindSupplierBalanceSync(moEl, dueEl, sup);
+    if (creditEl) creditEl.value = Number(sup.creditBalancePesos) || 0;
+    this.bindSupplierBalanceSync(moEl, dueEl, sup, creditEl);
     this.openModal('modal-edit-supplier-balance');
   },
 
@@ -2145,7 +2172,8 @@ const App = {
     const balanceManoDeObra = Number(document.getElementById('edit-sup-bal-mo')?.value);
     const balanceDuePesos = Number(document.getElementById('edit-sup-bal-due-pesos')?.value);
     const balanceDueGrams = Number(document.getElementById('edit-sup-bal-due-grams')?.value);
-    if (!id || [puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams].some(v => !Number.isFinite(v) || v < 0)) {
+    const creditBalancePesos = Number(document.getElementById('edit-sup-bal-credit')?.value || 0);
+    if (!id || [puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams, creditBalancePesos].some(v => !Number.isFinite(v) || v < 0)) {
       alert('Todos los saldos deben ser números mayores o iguales a cero.');
       return;
     }
@@ -2153,9 +2181,11 @@ const App = {
       const res = await this.apiFetch(`/api/suppliers/${id}/balance`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams })
+        body: JSON.stringify({ puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams, creditBalancePesos })
       }).then(r => r.json());
       if (res.success) {
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
         alert('¡Saldos del proveedor / taller actualizados correctamente!');
         this.closeAllModals();
         await this.refreshAllData();
@@ -3012,6 +3042,7 @@ const App = {
 
     tableBody.innerHTML = this.suppliers.map(sup => {
       const debtPesos = Number(sup.balanceDuePesos) || 0;
+      const creditFav = Number(sup.creditBalancePesos) || 0;
       const moRate = Number(sup.manoDeObraPerGram) || 0;
       const moBalance = Number(sup.balanceManoDeObra) || 0;
       const puroHands = Number(sup.puroInHandsGrams) || 0;
@@ -3021,7 +3052,7 @@ const App = {
         <tr>
           <td>
             <strong>${escapeHTML(sup.name)}</strong>
-            <div style="font-size: 0.75rem; color: var(--text-dim);">${sup.contact} • Tel: ${escapeHTML(sup.phone)}</div>
+            <div style="font-size: 0.75rem; color: var(--text-dim);">${escapeHTML(sup.contact || '')} • Tel: ${escapeHTML(sup.phone || '')}</div>
           </td>
           <td>
             <span class="ticker-badge ${escapeHTML(sup.category.includes('Italiano') ? 'badge-italian' : 'badge-nacional')}">
@@ -3036,11 +3067,13 @@ const App = {
             ${mercancia18k.toFixed(2)} g
             ${puroHands > 0 ? '<div style="font-size: 0.68rem; color: var(--text-dim); font-weight: normal;">(+38% liga)</div>' : ''}
           </td>
-          <td class="text-right mono" style="color: #f87171;">
+          <td class="text-right mono" style="color: ${moBalance > 0 ? '#f87171' : 'var(--text-dim)'};">
             $${moBalance.toLocaleString('es-CO')}
           </td>
           <td class="text-right mono" style="font-weight: 800; font-size: 1.05rem; color: ${debtPesos > 0 ? '#f87171' : '#34d399'};">
-            $${debtPesos.toLocaleString('es-CO')}
+            ${creditFav > 0
+              ? `<span>+$${creditFav.toLocaleString('es-CO')}</span><div style="font-size: 0.7rem; color: #34d399; font-weight: 700;">Saldo a favor</div>`
+              : `$${debtPesos.toLocaleString('es-CO')}`}
           </td>
           <td class="text-center">
             <button class="btn btn-outline-gold btn-sm" onclick="App.openAbonoModal('${sup.id}', 'cxp')">
@@ -4478,28 +4511,87 @@ const App = {
   },
 
   // Modal for registering an Abono / Payment (CxC and CxP)
+  _updateAbonoEntityDisplay(entity, isCxC) {
+    const titleEl = document.getElementById('abono-entity-title');
+    if (titleEl) {
+      titleEl.innerText = isCxC
+        ? `Abonar a Cartera: ${entity.tradeName || entity.name}`
+        : `Registrar Pago a Proveedor/Taller: ${entity.name}`;
+    }
+
+    const debtPesos = Number(isCxC ? entity.currentDebtPesos : entity.balanceDuePesos) || 0;
+    const debtGrams = Number(isCxC ? entity.currentDebtGrams : entity.balanceDueGrams) || 0;
+    const creditFav = !isCxC ? (Number(entity.creditBalancePesos) || 0) : 0;
+
+    const dispEl = document.getElementById('abono-current-debt-display');
+    if (dispEl) {
+      if (!isCxC && creditFav > 0) {
+        dispEl.style.color = '#34d399';
+        dispEl.innerText = `Saldo a favor actual con este proveedor: +$${creditFav.toLocaleString('es-CO')} (Deuda: $0)`;
+      } else {
+        dispEl.style.color = debtPesos > 0 ? '#f87171' : '#34d399';
+        dispEl.innerText = `Saldo pendiente actual: $${debtPesos.toLocaleString('es-CO')} (${debtGrams.toFixed(2)} g oro)`;
+      }
+    }
+  },
+
+  onAbonoEntityChange(entityId) {
+    const type = document.getElementById('abono-type')?.value;
+    const isCxC = type === 'abono_cxc';
+    const entity = isCxC
+      ? (this.clients || []).find(c => c.id === entityId)
+      : (this.suppliers || []).find(s => s.id === entityId);
+    const idEl = document.getElementById('abono-entity-id');
+    if (idEl) idEl.value = entity ? entity.id : '';
+    if (entity) this._updateAbonoEntityDisplay(entity, isCxC);
+    this.recalcAbonoTotal();
+  },
+
   openAbonoModal(entityId, type) {
     const modal = document.getElementById('modal-abono');
     if (!modal) return;
 
     const isCxC = type === 'cxc';
-    const entity = isCxC 
-      ? this.clients.find(c => c.id === entityId)
-      : this.suppliers.find(s => s.id === entityId);
+    const list = isCxC ? (this.clients || []) : (this.suppliers || []);
+    let entity = entityId ? list.find(e => e.id === entityId) : null;
+
+    const selectWrap = document.getElementById('abono-entity-select-wrap');
+    const selectEl = document.getElementById('abono-entity-select');
+    const selectLabel = document.getElementById('abono-entity-select-label');
+
+    if (!entityId) {
+      if (list.length === 0) {
+        alert(isCxC ? 'No hay clientes registrados.' : 'No hay proveedores o talleres registrados.');
+        return;
+      }
+      const sorted = [...list].sort((a, b) => {
+        const da = Number(isCxC ? a.currentDebtPesos : a.balanceDuePesos) || 0;
+        const db = Number(isCxC ? b.currentDebtPesos : b.balanceDuePesos) || 0;
+        return db - da;
+      });
+      entity = sorted[0];
+      if (selectEl) {
+        selectEl.innerHTML = sorted.map(e => {
+          const d = Number(isCxC ? e.currentDebtPesos : e.balanceDuePesos) || 0;
+          const fav = !isCxC ? (Number(e.creditBalancePesos) || 0) : 0;
+          const suffix = fav > 0
+            ? ` (A favor: +$${fav.toLocaleString('es-CO')})`
+            : ` (Saldo: $${d.toLocaleString('es-CO')})`;
+          return `<option value="${escapeHTML(e.id)}">${escapeHTML((isCxC ? (e.tradeName || e.name) : e.name) + suffix)}</option>`;
+        }).join('');
+        selectEl.value = entity.id;
+      }
+      if (selectLabel) selectLabel.innerText = isCxC ? 'Seleccionar Joyería / Cliente:' : 'Seleccionar Proveedor / Taller:';
+      if (selectWrap) selectWrap.style.display = 'block';
+    } else {
+      if (selectWrap) selectWrap.style.display = 'none';
+    }
 
     if (!entity) return;
 
     document.getElementById('abono-type').value = isCxC ? 'abono_cxc' : 'pago_cxp';
-    document.getElementById('abono-entity-id').value = entityId;
-    document.getElementById('abono-entity-title').innerText = isCxC 
-      ? `Abonar a Cartera: ${escapeHTML(entity.tradeName || entity.name)}`
-      : `Registrar Pago a Proveedor/Taller: ${escapeHTML(entity.name)}`;
-
-    const debtPesos = isCxC ? entity.currentDebtPesos : entity.balanceDuePesos;
-    const debtGrams = isCxC ? entity.currentDebtGrams : entity.balanceDueGrams;
-
-    document.getElementById('abono-current-debt-display').innerText = 
-      `Saldo pendiente actual: $${debtPesos.toLocaleString('es-CO')} (${debtGrams.toFixed(2)} g oro)`;
+    document.getElementById('abono-entity-id').value = entity.id;
+    this._updateAbonoEntityDisplay(entity, isCxC);
 
     // Populate payment methods select dynamically
     const methodSelect = document.getElementById('abono-method-select');
@@ -4531,11 +4623,36 @@ const App = {
     if (calcEl) calcEl.innerText = `+$${scrapVal.toLocaleString('es-CO')}`;
 
     const cashVal = parseFloat(document.getElementById('abono-cash-amount')?.value) || 0;
+    const totalCredited = Math.round(cashVal + scrapVal);
     const totalEl = document.getElementById('abono-total-credited-calc');
-    if (totalEl) totalEl.innerText = `$${(cashVal + scrapVal).toLocaleString('es-CO')}`;
+    if (totalEl) totalEl.innerText = `$${totalCredited.toLocaleString('es-CO')}`;
+
+    const previewEl = document.getElementById('abono-credit-preview');
+    if (previewEl) {
+      const type = document.getElementById('abono-type')?.value;
+      const entityId = document.getElementById('abono-entity-id')?.value;
+      if (type === 'pago_cxp' && totalCredited > 0 && entityId) {
+        const sup = (this.suppliers || []).find(s => s.id === entityId);
+        const currentDebt = sup ? Math.max(Number(sup.balanceDuePesos) || 0, Number(sup.balanceManoDeObra) || 0) : 0;
+        if (totalCredited > currentDebt) {
+          const excess = totalCredited - currentDebt;
+          previewEl.style.display = 'block';
+          previewEl.innerText = currentDebt > 0
+            ? `Cubre la deuda actual ($${currentDebt.toLocaleString('es-CO')}) y quedan +$${excess.toLocaleString('es-CO')} como Saldo a Favor con este proveedor.`
+            : `Se abonarán +$${excess.toLocaleString('es-CO')} como Saldo a Favor (anticipo) con este proveedor.`;
+        } else {
+          previewEl.style.display = 'none';
+          previewEl.innerText = '';
+        }
+      } else {
+        previewEl.style.display = 'none';
+        previewEl.innerText = '';
+      }
+    }
   },
 
   async submitAbono() {
+    if (this._submittingAbono) return;
     const type = document.getElementById('abono-type').value;
     const entityId = document.getElementById('abono-entity-id').value;
     const cashVal = parseFloat(document.getElementById('abono-cash-amount')?.value) || 0;
@@ -4544,11 +4661,16 @@ const App = {
     const method = document.getElementById('abono-method-select')?.value || 'Efectivo';
     const reference = document.getElementById('abono-reference')?.value || '';
 
+    if (!entityId) {
+      alert('Selecciona un cliente o proveedor válido.');
+      return;
+    }
     if (cashVal <= 0 && scrapG <= 0) {
       alert('Ingresa un monto en dinero o un peso en retal de oro para abonar.');
       return;
     }
 
+    this._submittingAbono = true;
     try {
       const res = await this.apiFetch('/api/payments', {
         method: 'POST',
@@ -4565,14 +4687,26 @@ const App = {
       }).then(r => r.json());
 
       if (res.success) {
-        alert('¡Abono registrado con éxito en el libro mayor!');
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
+        this.gastosData = null;
+        const creditAdded = Number(res.payment?.creditAdded) || 0;
+        if (creditAdded > 0) {
+          alert(`¡Abono registrado con éxito! Se cubrió la deuda y quedó un Saldo a Favor de +$${creditAdded.toLocaleString('es-CO')} con ${res.payment?.entityName || 'el proveedor'}.`);
+        } else {
+          alert('¡Abono registrado con éxito en el libro mayor!');
+        }
         this.closeAllModals();
         await this.refreshAllData();
         this.render();
+      } else {
+        alert('Error al registrar abono: ' + (res.message || 'Verifica los datos ingresados.'));
       }
     } catch (err) {
       console.error(err);
       alert('Error de red al registrar abono.');
+    } finally {
+      this._submittingAbono = false;
     }
   },
 
@@ -4874,8 +5008,10 @@ const App = {
               <td class="text-right mono" style="font-weight: 800; color: #f87171;">
                 $${s.totalPaid.toLocaleString('es-CO')}
               </td>
-              <td class="text-right mono" style="font-weight: 700; color: var(--text-muted);">
-                $${(s.currentBalanceDuePesos || 0).toLocaleString('es-CO')}
+              <td class="text-right mono" style="font-weight: 700; color: ${(s.currentCreditBalancePesos || 0) > 0 ? '#34d399' : 'var(--text-muted)'};">
+                ${(s.currentCreditBalancePesos || 0) > 0
+                  ? `+$${Number(s.currentCreditBalancePesos).toLocaleString('es-CO')} a favor`
+                  : `$${(s.currentBalanceDuePesos || 0).toLocaleString('es-CO')}`}
               </td>
             </tr>
           `;
@@ -6179,10 +6315,11 @@ const App = {
     const listExig = document.getElementById('bg-list-exigible');
     if (listExig) {
       const debtors = (activos.exigible && activos.exigible.debtors) || [];
-      if (debtors.length === 0) {
-        listExig.innerHTML = `<div style="padding: 12px; text-align: center; color: var(--text-dim); font-size: 0.82rem;">No hay cartera pendiente por cobrar. Clientes al día.</div>`;
+      const supsCredit = (activos.exigible && activos.exigible.suppliersWithCredit) || [];
+      if (debtors.length === 0 && supsCredit.length === 0) {
+        listExig.innerHTML = `<div style="padding: 12px; text-align: center; color: var(--text-dim); font-size: 0.82rem;">No hay cartera pendiente por cobrar ni anticipos a proveedores.</div>`;
       } else {
-        listExig.innerHTML = debtors.slice(0, 6).map(d => {
+        const debtorsHtml = debtors.slice(0, 6).map(d => {
           return `
             <div class="balance-line-item">
               <div>
@@ -6200,6 +6337,25 @@ const App = {
             </div>
           `;
         }).join('');
+        const supsCreditHtml = supsCredit.map(s => {
+          return `
+            <div class="balance-line-item">
+              <div>
+                <div style="font-weight: 700; color: var(--text-headings); font-size: 0.88rem;">
+                  Saldo a Favor: ${this.escapeHtml(s.name)}
+                  <span style="font-size: 0.72rem; color: #34d399; font-weight: 700;">(Anticipo Proveedor)</span>
+                </div>
+                <div style="font-size: 0.72rem; color: var(--text-dim);">
+                  ${this.escapeHtml(s.category || 'Taller / Proveedor')} • Se descuenta automáticamente en próximas entregas
+                </div>
+              </div>
+              <span class="mono line-val" style="color: #34d399; font-weight: 800;">
+                +$${(s.creditBalancePesos || 0).toLocaleString('es-CO')}
+              </span>
+            </div>
+          `;
+        }).join('');
+        listExig.innerHTML = debtorsHtml + supsCreditHtml;
       }
     }
 
@@ -6529,13 +6685,19 @@ const App = {
               `).join('')}
 
               <tr style="background: #fafbf7; font-weight: 700;">
-                <td style="padding: 6px 4px;">1.2 Activos Exigibles (Cartera CxC)</td>
+                <td style="padding: 6px 4px;">1.2 Activos Exigibles (Cartera CxC &amp; Anticipos)</td>
                 <td style="padding: 6px 4px; text-align: right;" class="mono">$${((activos.exigible && activos.exigible.totalPesos) || 0).toLocaleString('es-CO')}</td>
               </tr>
               <tr style="border-bottom: 1px solid #f0f3ed;">
                 <td style="padding: 4px 12px; color: #53685e;">• Respaldo en Metal Cartera (${((activos.exigible && activos.exigible.activeDebtorsCount) || 0)} clientes)</td>
                 <td style="padding: 4px 4px; text-align: right; color: #334155;" class="mono">${((activos.exigible && activos.exigible.totalGrams18k) || 0).toFixed(2)} g 18K</td>
               </tr>
+              ${((activos.exigible && activos.exigible.anticiposProveedoresPesos) || 0) > 0 ? `
+                <tr style="border-bottom: 1px solid #f0f3ed;">
+                  <td style="padding: 4px 12px; color: #53685e;">• Saldos a Favor con Proveedores (${(activos.exigible.suppliersWithCreditCount || 0)})</td>
+                  <td style="padding: 4px 4px; text-align: right; color: #059669;" class="mono">+$${(activos.exigible.anticiposProveedoresPesos || 0).toLocaleString('es-CO')}</td>
+                </tr>
+              ` : ''}
 
               <tr style="background: #fafbf7; font-weight: 700;">
                 <td style="padding: 6px 4px;">1.3 Activos Realizables (Inventario Metales)</td>
@@ -6732,9 +6894,12 @@ const App = {
       lines.push(['1.1.'+(idx+1),c.name,'',c.balance,c.type].map(AureaSafe.csvCell).join(';'));
     });
 
-    lines.push('1.2;ACTIVOS EXIGIBLES (CARTERA CXC);' + ((activos.exigible && activos.exigible.totalGrams18k) || 0) + ' g 18K;' + ((activos.exigible && activos.exigible.totalPesos) || 0) + ';Cartera mayorista respaldada en metal');
+    lines.push('1.2;ACTIVOS EXIGIBLES (CARTERA CXC Y ANTICIPOS);' + ((activos.exigible && activos.exigible.totalGrams18k) || 0) + ' g 18K;' + ((activos.exigible && activos.exigible.totalPesos) || 0) + ';Cartera mayorista y saldos a favor con proveedores');
     ((activos.exigible && activos.exigible.debtors) || []).forEach((d, idx) => {
       lines.push(['1.2.'+(idx+1),'Cliente: '+d.name+' ('+(d.city||'')+')',d.debtGrams+' g 18K',d.debtPesos,'Cupo: '+d.creditLimit].map(AureaSafe.csvCell).join(';'));
+    });
+    ((activos.exigible && activos.exigible.suppliersWithCredit) || []).forEach((s, idx) => {
+      lines.push(['1.2.A'+(idx+1),'Saldo a Favor Proveedor: '+s.name,'',s.creditBalancePesos,s.category].map(AureaSafe.csvCell).join(';'));
     });
 
     lines.push('1.3;ACTIVOS REALIZABLES (INVENTARIO FISICO METALES);' + ((activos.realizable && activos.realizable.totalInventoryGrams) || 0) + ' g;' + ((activos.realizable && activos.realizable.totalInventoryValue) || 0) + ';');

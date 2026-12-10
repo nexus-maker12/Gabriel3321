@@ -26,6 +26,7 @@ const PuroDeliverySchema = new mongoose.Schema({
   manoDeObraRate: { type: Number, default: 0 },
   manoDeObraTotal: { type: Number, default: 0 },
   manoDeObraPaid: { type: Number, default: 0 },
+  creditApplied: { type: Number, default: 0 },
   costAtDelivery: { type: Number, default: 0 },
   itemCreatedId: { type: String, default: '' },
   notes: { type: String, default: '' }

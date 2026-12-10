@@ -1287,6 +1287,9 @@
             <p class="page-subtitle">Control de tarifas de mano de obra por gramo, oro puro entregado a talleres y liquidaciones.</p>
           </div>
           <div class="header-actions">
+            <button class="btn btn-outline-gold" onclick="App.openAbonoModal('', 'cxp')">
+               + Abonar a Proveedor
+            </button>
             <button class="btn btn-outline-gold" onclick="App.openEntregaPuroModal()">
                Entregar Puro a Taller
             </button>
@@ -3043,6 +3046,11 @@
         <input type="hidden" id="abono-type">
         <input type="hidden" id="abono-entity-id">
 
+        <div id="abono-entity-select-wrap" class="form-group" style="display: none;">
+          <label class="form-label" id="abono-entity-select-label">Seleccionar:</label>
+          <select id="abono-entity-select" class="form-control" onchange="App.onAbonoEntityChange(this.value)"></select>
+        </div>
+
         <div id="abono-current-debt-display" style="padding: 12px; background: rgba(255,255,255,0.04); border-radius: 8px; margin-bottom: 20px; font-weight: 700; color: #f87171;">
           Saldo pendiente actual: $0
         </div>
@@ -3091,6 +3099,7 @@
           <span style="font-weight: 700; color: var(--text-muted);">TOTAL ABONADO / DEDUCIDO:</span>
           <span class="mono" style="font-size: 1.3rem; font-weight: 800; color: #34d399;" id="abono-total-credited-calc">$0</span>
         </div>
+        <div id="abono-credit-preview" style="display: none; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; font-size: 0.82rem; font-weight: 700;"></div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-cancel">Cancelar</button>
@@ -3272,6 +3281,10 @@
               <input type="number" min="0" step="0.01" id="newsup-due-grams" class="form-control mono" placeholder="0.00">
             </div>
           </div>
+          <div class="form-group">
+            <label class="form-label">Saldo a Favor con Proveedor ($):</label>
+            <input type="number" min="0" step="1" id="newsup-credit-balance" class="form-control mono" placeholder="0">
+          </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -3310,6 +3323,10 @@
             <label class="form-label">Saldo Deuda en Gramos (g):</label>
             <input type="number" min="0" step="0.01" id="edit-sup-bal-due-grams" class="form-control mono" placeholder="0.00">
           </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Saldo a Favor con Proveedor ($):</label>
+          <input type="number" min="0" step="1" id="edit-sup-bal-credit" class="form-control mono" placeholder="0">
         </div>
       </div>
       <div class="modal-footer">

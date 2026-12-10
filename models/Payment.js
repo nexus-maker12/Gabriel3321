@@ -12,6 +12,8 @@ const PaymentSchema = new mongoose.Schema({
   scrapGoldEquivalent: { type: Number, default: 0 },
   totalCredited: { type: Number, default: 0 },
   manoDeObraReduced: { type: Number, default: undefined },
+  debtReduced: { type: Number, default: undefined },
+  creditAdded: { type: Number, default: undefined },
   idempotencyKey: { type: String, default: undefined },
   requestFingerprint: { type: String, default: undefined },
   paymentMethod: { type: String, default: 'Efectivo' },

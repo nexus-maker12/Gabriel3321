@@ -907,3 +907,64 @@ test('Gestión dinámica de métodos de pago: estadísticas, libro por medio, ca
   assert.equal(comPms.data.unregisteredMethods,undefined);
   assert.equal(comPms.data.paymentMethods.some(m=>m.name==='Bóveda Norte'),true);
 });
+
+test('Abonos a proveedor permiten sobrepago con Saldo a Favor, consumo automático y reversión contable',async()=>{
+  const sup=await createSupplier();
+  // Deuda inicial de $1.400.000
+  const initBal=await api('/api/suppliers/'+sup.id+'/balance','PUT',{balanceManoDeObra:1400000,balanceDuePesos:1400000});
+  assert.equal(initBal.status,200);
+  const bgBefore=(await api('/api/balance-general')).data;
+  assert.equal(bgBefore.activos.total-bgBefore.pasivos.total,bgBefore.patrimonio.netWorth);
+
+  // Abonar $1.500.000 -> deuda pasa a $0 y quedan $100.000 como Saldo a Favor
+  const pay1=await api('/api/payments','POST',{type:'pago_cxp',entityId:sup.id,amountPesos:1500000,paymentMethod:'Efectivo'});
+  assert.equal(pay1.status,201);
+  assert.equal(pay1.data.payment.debtReduced,1400000);
+  assert.equal(pay1.data.payment.creditAdded,100000);
+  assert.equal(pay1.data.entity.balanceDuePesos,0);
+  assert.equal(pay1.data.entity.balanceManoDeObra,0);
+  assert.equal(pay1.data.entity.creditBalancePesos,100000);
+
+  // Balance General mantiene patrimonio intacto reflejando los $100.000 en Activos Exigibles (Anticipos Proveedores)
+  const bgAfterPay=(await api('/api/balance-general')).data;
+  assert.equal(bgAfterPay.activos.exigible.anticiposProveedoresPesos,100000);
+  assert.equal(bgAfterPay.patrimonio.netWorth,bgBefore.patrimonio.netWorth);
+  assert.equal(bgAfterPay.activos.total-bgAfterPay.pasivos.total,bgAfterPay.patrimonio.netWorth);
+
+  // No permite eliminar proveedor mientras tenga Saldo a Favor
+  assert.equal((await api('/api/suppliers/'+sup.id,'DELETE')).status,400);
+
+  // Nueva recepción de maquila por $250.000 M.O. (10g x $25.000) consume automáticamente los $100.000 a favor y deja $150.000 netos
+  const rec=await api('/api/puro/receive','POST',{supplierId:sup.id,grams18kReceived:10,grams24kUsed:0,manoDeObraRate:25000,name:'Lote Anticipo'});
+  assert.equal(rec.status,201);
+  assert.equal(rec.data.delivery.creditApplied,100000);
+  assert.equal(rec.data.supplier.creditBalancePesos,0);
+  assert.equal(rec.data.supplier.balanceManoDeObra,150000);
+  assert.equal(rec.data.supplier.balanceDuePesos,150000);
+
+  // Editar la recepción a 2g x $25.000 ($50.000 total) restaura $50.000 de Saldo a Favor y deja deuda en $0
+  const editedRec=await api('/api/puro/delivery/'+rec.data.delivery.id,'PUT',{grams18kReceived:2,grams24kUsed:0,manoDeObraRate:25000});
+  assert.equal(editedRec.status,200);
+  assert.equal(editedRec.data.delivery.creditApplied,50000);
+  assert.equal(editedRec.data.supplier.creditBalancePesos,50000);
+  assert.equal(editedRec.data.supplier.balanceDuePesos,0);
+
+  // Reversar recepción restaura los $100.000 completos de Saldo a Favor
+  assert.equal((await api('/api/puro/delivery/'+rec.data.delivery.id,'DELETE')).status,200);
+  const supAfterDelRec=(await api('/api/suppliers')).data.suppliers.find(s=>s.id===sup.id);
+  assert.equal(supAfterDelRec.creditBalancePesos,100000);
+  assert.equal(supAfterDelRec.balanceDuePesos,0);
+
+  // Reversar el pago de $1.500.000 elimina los $100.000 a favor y restaura la deuda original de $1.400.000
+  assert.equal((await api('/api/payments/'+pay1.data.payment.id,'DELETE')).status,200);
+  const supAfterRevPay=(await api('/api/suppliers')).data.suppliers.find(s=>s.id===sup.id);
+  assert.equal(supAfterRevPay.creditBalancePesos,0);
+  assert.equal(supAfterRevPay.balanceDuePesos,1400000);
+  assert.equal(supAfterRevPay.balanceManoDeObra,1400000);
+
+  // Validar que clientes (abono_cxc) siguen rechazando sobrepagos
+  const cli=await createClient();
+  const item=await createItem();
+  await api('/api/orders','POST',orderBody(cli,item));
+  assert.equal((await api('/api/payments','POST',{type:'abono_cxc',entityId:cli.id,amountPesos:2500})).status,400);
+});

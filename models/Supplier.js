@@ -12,6 +12,7 @@ const SupplierSchema = new mongoose.Schema({
   balanceManoDeObra: { type: Number, default: 0 },
   balanceDuePesos: { type: Number, default: 0 },
   balanceDueGrams: { type: Number, default: 0 },
+  creditBalancePesos: { type: Number, default: 0 },
   notes: { type: String, default: '' }
 }, { timestamps: true });
 

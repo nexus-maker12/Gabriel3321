@@ -583,6 +583,7 @@ app.get('/api/stats', (req, res) => {
   const totalCxPGrams = suppliers.reduce((acc, s) => acc + (Number(s.balanceDueGrams) || 0), 0);
   const totalManoDeObraDue = suppliers.reduce((acc, s) => acc + (Number(s.balanceManoDeObra) || 0), 0);
   const totalPuroInHandsTalleres = suppliers.reduce((acc, s) => acc + (Number(s.puroInHandsGrams) || 0), 0);
+  const totalCreditInFavorPesos = suppliers.reduce((acc, s) => acc + (Number(s.creditBalancePesos) || 0), 0);
 
   const totalDispatchedGrams = orders.reduce((acc, o) => acc + (Number(o.totalGrams) || 0), 0);
   const totalDispatchedPesos = orders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
@@ -616,6 +617,7 @@ app.get('/api/stats', (req, res) => {
         totalPesos: totalCxPPesos,
         totalGrams: Number(totalCxPGrams.toFixed(2)),
         totalManoDeObra: totalManoDeObraDue,
+        totalCreditInFavorPesos,
         suppliersCount: suppliers.length
       },
       sales: {
@@ -919,11 +921,15 @@ app.post('/api/puro/receive', asyncRoute(async (req,res) => {
     supplier.puroInHandsGrams = Math.max(0, Number(((Number(supplier.puroInHandsGrams) || 0) - g24kUsed).toFixed(2)));
   }
 
-  // Calculate Mano de Obra
+  // Calculate Mano de Obra and consume existing Saldo a Favor (anticipo) if any
   const totalManoDeObra = domain.money(g18k * moRate);
-  const oldSupplierDebt=domain.supplierDebt(supplier);
-  supplier.balanceManoDeObra = (Number(supplier.balanceManoDeObra) || 0) + totalManoDeObra;
-  supplier.balanceDuePesos = oldSupplierDebt + totalManoDeObra;
+  const availCredit = Number(supplier.creditBalancePesos) || 0;
+  const creditApplied = Math.min(availCredit, totalManoDeObra);
+  const netMoCharge = domain.money(totalManoDeObra - creditApplied);
+  const oldSupplierDebt = domain.supplierDebt(supplier);
+  supplier.creditBalancePesos = domain.money(availCredit - creditApplied);
+  supplier.balanceManoDeObra = (Number(supplier.balanceManoDeObra) || 0) + netMoCharge;
+  supplier.balanceDuePesos = oldSupplierDebt + netMoCharge;
 
   // Calculate actual cost per gram of the received 18K piece:
   // Metal cost in 18k = (Grams 24K * Average Cost 24K) / Grams 18K + Mano de obra
@@ -967,6 +973,7 @@ app.post('/api/puro/receive', asyncRoute(async (req,res) => {
     category: category || 'nacional',
     manoDeObraRate: moRate,
     manoDeObraTotal: totalManoDeObra,
+    creditApplied,
     itemCreatedId: newItem.id,
     notes: notes || `Recibido lote terminado de ${g18k}g`
   };
@@ -1141,9 +1148,20 @@ app.put('/api/puro/delivery/:id', asyncRoute(async (req, res) => {
 
   supplier.puroInHandsGrams = Math.max(0, handsAfter);
   const newMoTotal = domain.money(newG18 * newMoRate);
-  const deltaMo = newMoTotal - oldMoTotal;
-  supplier.balanceManoDeObra = Math.max(0, (Number(supplier.balanceManoDeObra) || 0) + deltaMo);
-  supplier.balanceDuePesos = Math.max(supplier.balanceManoDeObra, (Number(supplier.balanceDuePesos) || 0) + deltaMo);
+  const oldCreditApplied = Number(existing.creditApplied) || 0;
+  const oldNetMo = Math.max(0, oldMoTotal - oldCreditApplied);
+  const oldDue = domain.supplierDebt(supplier);
+  const debtRemoved = Math.min(oldDue, oldNetMo);
+  const extraPaid = domain.money(oldNetMo - debtRemoved);
+  const availCreditAfterRollback = domain.money((Number(supplier.creditBalancePesos) || 0) + oldCreditApplied + extraPaid);
+  const dueAfterRollback = domain.money(oldDue - debtRemoved);
+  const moAfterRollback = Math.min(dueAfterRollback, Math.max(0, (Number(supplier.balanceManoDeObra) || 0) - debtRemoved));
+
+  const newCreditApplied = Math.min(availCreditAfterRollback, newMoTotal);
+  const newNetMo = domain.money(newMoTotal - newCreditApplied);
+  supplier.creditBalancePesos = domain.money(availCreditAfterRollback - newCreditApplied);
+  supplier.balanceManoDeObra = domain.money(moAfterRollback + newNetMo);
+  supplier.balanceDuePesos = domain.money(dueAfterRollback + newNetMo);
 
   const newCategory = req.body.category !== undefined ? (domain.text(req.body.category, 'Categoría') || existing.category || 'nacional') : (existing.category || linkedItem?.category || 'nacional');
   if (linkedItem) {
@@ -1171,6 +1189,7 @@ app.put('/api/puro/delivery/:id', asyncRoute(async (req, res) => {
     category: newCategory,
     manoDeObraRate: newMoRate,
     manoDeObraTotal: newMoTotal,
+    creditApplied: newCreditApplied,
     itemCreatedId: linkedItem ? linkedItem.id : (existing.itemCreatedId || ''),
     notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : `Recibido lote terminado de ${newG18}g`
   };
@@ -1212,9 +1231,15 @@ app.delete('/api/puro/delivery/:id', asyncRoute(async (req, res) => {
       const g18 = Number(target.grams18kReceived) || 0;
       const moRate = extractDeliveryMoRate(target, linkedItem, supplier);
       const oldMoTotal = Number(target.manoDeObraTotal) > 0 ? Number(target.manoDeObraTotal) : domain.money(g18 * moRate);
+      const oldCreditApplied = Number(target.creditApplied) || 0;
+      const oldNetMo = Math.max(0, oldMoTotal - oldCreditApplied);
+      const oldDue = domain.supplierDebt(supplier);
+      const debtRemoved = Math.min(oldDue, oldNetMo);
+      const extraPaid = domain.money(oldNetMo - debtRemoved);
       supplier.puroInHandsGrams = round2((Number(supplier.puroInHandsGrams) || 0) + g24Used);
-      supplier.balanceManoDeObra = Math.max(0, (Number(supplier.balanceManoDeObra) || 0) - oldMoTotal);
-      supplier.balanceDuePesos = Math.max(supplier.balanceManoDeObra, (Number(supplier.balanceDuePesos) || 0) - oldMoTotal);
+      supplier.creditBalancePesos = domain.money((Number(supplier.creditBalancePesos) || 0) + oldCreditApplied + extraPaid);
+      supplier.balanceDuePesos = domain.money(oldDue - debtRemoved);
+      supplier.balanceManoDeObra = Math.min(supplier.balanceDuePesos, Math.max(0, (Number(supplier.balanceManoDeObra) || 0) - debtRemoved));
     }
   }
 
@@ -1647,6 +1672,11 @@ app.get('/api/suppliers', (req, res) => {
 app.post('/api/suppliers', asyncRoute(async (req,res) => {
   const db = await getDB();
   domain.text(req.body.name,'Nombre del proveedor',{required:true});
+  const balanceDuePesos = Number(req.body.balanceDuePesos) || 0;
+  const creditBalancePesos = Number(req.body.creditBalancePesos) || 0;
+  if (balanceDuePesos > 0 && creditBalancePesos > 0) {
+    domain.fail('Un proveedor no puede tener deuda pendiente y saldo a favor al mismo tiempo.');
+  }
   const newSupplier = {
     id: 'sup-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7),
     name: (req.body.name || '').trim(),
@@ -1657,8 +1687,9 @@ app.post('/api/suppliers', asyncRoute(async (req,res) => {
     manoDeObraPerGram: Number(req.body.manoDeObraPerGram ?? 22000),
     puroInHandsGrams: 0,
     balanceManoDeObra: 0,
-    balanceDuePesos: Number(req.body.balanceDuePesos) || 0,
+    balanceDuePesos,
     balanceDueGrams: Number(req.body.balanceDueGrams) || 0,
+    creditBalancePesos,
     status: 'activo'
   };
 
@@ -1723,11 +1754,19 @@ app.put('/api/suppliers/:id/balance', asyncRoute(async (req, res) => {
   const balanceDueGrams = domain.own(req.body, 'balanceDueGrams')
     ? round2(domain.number(req.body.balanceDueGrams, 'Saldo en gramos', { min: 0 }))
     : (Number(sup.balanceDueGrams) || 0);
+  const creditBalancePesos = domain.own(req.body, 'creditBalancePesos')
+    ? domain.money(domain.number(req.body.creditBalancePesos, 'Saldo a favor', { min: 0 }))
+    : (Number(sup.creditBalancePesos) || 0);
+
+  if (creditBalancePesos > 0 && balanceDuePesos > 0) {
+    domain.fail('Un proveedor no puede tener deuda CxP y saldo a favor simultáneamente.');
+  }
 
   sup.puroInHandsGrams = puroInHandsGrams;
   sup.balanceManoDeObra = balanceManoDeObra;
   sup.balanceDuePesos = balanceDuePesos;
   sup.balanceDueGrams = balanceDueGrams;
+  sup.creditBalancePesos = creditBalancePesos;
 
   await writeDB(db);
   res.json({ success: true, supplier: sup, message: 'Saldos del proveedor / taller actualizados correctamente.' });
@@ -1739,11 +1778,12 @@ app.delete('/api/suppliers/:id', asyncRoute(async (req,res) => {
   if (!supplier) return res.status(404).json({ success: false, message: 'Proveedor no encontrado' });
 
   const owesMoney = (Number(supplier.balanceDuePesos) || 0) > 0 || (Number(supplier.balanceManoDeObra) || 0) > 0;
+  const hasCredit = (Number(supplier.creditBalancePesos) || 0) > 0;
   const holdsGold = (Number(supplier.puroInHandsGrams) || 0) > 0;
-  if (owesMoney || holdsGold) {
+  if (owesMoney || hasCredit || holdsGold) {
     return res.status(400).json({
       success: false,
-      message: `No se puede eliminar el taller/proveedor "${supplier.name}" porque tiene saldos pendientes ($${(Number(supplier.balanceDuePesos) || 0).toLocaleString('es-CO')}) o tiene ${Number(supplier.puroInHandsGrams) || 0}g de oro puro en su poder.`
+      message: `No se puede eliminar el taller/proveedor "${supplier.name}" porque tiene saldos pendientes ($${(Number(supplier.balanceDuePesos) || 0).toLocaleString('es-CO')}), saldo a favor ($${(Number(supplier.creditBalancePesos) || 0).toLocaleString('es-CO')}) o ${Number(supplier.puroInHandsGrams) || 0}g de oro puro en su poder.`
     });
   }
 
@@ -2096,16 +2136,22 @@ app.delete('/api/payments/:id', asyncRoute(async (req, res) => {
     db.payments = (db.payments || []).filter(p => p.id !== payment.id);
     const supplier = (db.suppliers || []).find(s => s.id === payment.entityId);
     if (supplier) {
+      const availCredit = Number(supplier.creditBalancePesos) || 0;
+      const fromCredit = Math.min(availCredit, totalCredited);
+      const toDebt = domain.money(totalCredited - fromCredit);
+      supplier.creditBalancePesos = domain.money(availCredit - fromCredit);
+
       const oldDebt = domain.supplierDebt(supplier);
-      const newDebt = domain.money(oldDebt + totalCredited);
+      const newDebt = domain.money(oldDebt + toDebt);
+      const cat = (supplier.category || '').toLowerCase();
+      const isWorkshop = cat.includes('taller') || cat.includes('nacional') || (db.puro24k?.deliveries || []).some(d => d.supplierId === supplier.id && d.type === 'recepcion_prenda');
+      const consumedFromThisCredit = Math.max(0, (Number(payment.creditAdded) || 0) - fromCredit);
+
       if (typeof payment.manoDeObraReduced === 'number' && Number.isFinite(payment.manoDeObraReduced)) {
-        supplier.balanceManoDeObra = Math.min(newDebt, domain.money((Number(supplier.balanceManoDeObra) || 0) + payment.manoDeObraReduced));
-      } else {
-        const cat = (supplier.category || '').toLowerCase();
-        const isWorkshop = cat.includes('taller') || cat.includes('nacional') || (db.puro24k?.deliveries || []).some(d => d.supplierId === supplier.id && d.type === 'recepcion_prenda');
-        if (isWorkshop) {
-          supplier.balanceManoDeObra = Math.min(newDebt, domain.money((Number(supplier.balanceManoDeObra) || 0) + totalCredited));
-        }
+        const moToRestore = (toDebt > 0 ? payment.manoDeObraReduced : 0) + (isWorkshop ? consumedFromThisCredit : 0);
+        supplier.balanceManoDeObra = Math.min(newDebt, domain.money((Number(supplier.balanceManoDeObra) || 0) + moToRestore));
+      } else if (isWorkshop && toDebt > 0) {
+        supplier.balanceManoDeObra = Math.min(newDebt, domain.money((Number(supplier.balanceManoDeObra) || 0) + toDebt));
       }
       supplier.balanceDuePesos = newDebt;
       supplier.balanceDueGrams = averages.promedioItaliano > 0 ? round2(supplier.balanceDuePesos / averages.promedioItaliano) : 0;
@@ -2845,6 +2891,7 @@ app.get('/api/cuadre-caja', (req, res) => {
         totalPaid: 0,
         transactions: [],
         currentBalanceDuePesos: dbSup ? (dbSup.balanceDuePesos || 0) : 0,
+        currentCreditBalancePesos: dbSup ? (Number(dbSup.creditBalancePesos) || 0) : 0,
         currentPuroInHandsGrams: dbSup ? (dbSup.puroInHandsGrams || 0) : 0
       };
     }
@@ -3255,6 +3302,18 @@ app.get('/api/balance-general', (req, res) => {
   const puroGramsInWorkshops = Number(suppliers.reduce((acc, s) => acc + (Number(s.puroInHandsGrams) || 0), 0).toFixed(2));
   const puroValuationWorkshops = Math.round(puroGramsInWorkshops * puroCostAvg);
 
+  // Saldos a Favor / Anticipos con Proveedores y Talleres (Activo Exigible)
+  const totalSupplierAdvancesPesos = suppliers.reduce((acc, s) => acc + (Number(s.creditBalancePesos) || 0), 0);
+  const suppliersWithCredit = suppliers
+    .filter(s => (Number(s.creditBalancePesos) || 0) > 0)
+    .map(s => ({
+      id: s.id,
+      name: s.name,
+      category: s.category,
+      creditBalancePesos: Number(s.creditBalancePesos) || 0
+    }))
+    .sort((a, b) => b.creditBalancePesos - a.creditBalancePesos);
+
   // Retal de Oro 18K en Bóveda
   const payments = db.payments || [];
   const retalPaymentsGrams = domain.retalStock(db);
@@ -3271,8 +3330,9 @@ app.get('/api/balance-general', (req, res) => {
     totalInventoryValue: italianValuation + nationalValuation + otherValuation + puroValuationVault + puroValuationWorkshops + retalValuation
   };
 
-  // TOTAL ACTIVOS
-  const totalAssets = totalCashAndBanks + totalReceivablesPesos + inventorySummary.totalInventoryValue;
+  // TOTAL ACTIVOS (Disponibles + Cartera CxC + Anticipos/Saldos a Favor Proveedores + Inventario)
+  const totalExigiblePesos = totalReceivablesPesos + totalSupplierAdvancesPesos;
+  const totalAssets = totalCashAndBanks + totalExigiblePesos + inventorySummary.totalInventoryValue;
   const totalAssetsPuroGramsEq = puroBenchmark > 0 ? Number((totalAssets / puroBenchmark).toFixed(2)) : 0;
 
   // 4. PASIVOS (Cuentas por Pagar Proveedores & Manos de Obra Talleres)
@@ -3293,7 +3353,7 @@ app.get('/api/balance-general', (req, res) => {
   // 5. PATRIMONIO NETO / CAPITAL CONTABLE (Activo - Pasivo)
   const netWorth = totalAssets - totalLiabilities;
   const netWorthPuroGramsEq = puroBenchmark > 0 ? Number((netWorth / puroBenchmark).toFixed(2)) : 0;
-  const workingCapital = (totalCashAndBanks + totalReceivablesPesos + inventorySummary.totalInventoryValue) - totalLiabilities;
+  const workingCapital = (totalCashAndBanks + totalExigiblePesos + inventorySummary.totalInventoryValue) - totalLiabilities;
 
   // Utilidad Neta Acumulada & Estado de Resultados
   const orders = db.orders || [];
@@ -3368,10 +3428,10 @@ app.get('/api/balance-general', (req, res) => {
 
   // 6. Ratios Financieros
   const solvencyRatio = totalLiabilities > 0 ? Number((totalAssets / totalLiabilities).toFixed(2)) : 999;
-  const acidTestRatio = totalLiabilities > 0 ? Number(((totalCashAndBanks + totalReceivablesPesos) / totalLiabilities).toFixed(2)) : 999;
+  const acidTestRatio = totalLiabilities > 0 ? Number(((totalCashAndBanks + totalExigiblePesos) / totalLiabilities).toFixed(2)) : 999;
   const debtToAssetRatio = totalAssets > 0 ? Number(((totalLiabilities / totalAssets) * 100).toFixed(1)) : 0;
   const metalAllocationPct = totalAssets > 0 ? Number(((inventorySummary.totalInventoryValue / totalAssets) * 100).toFixed(1)) : 0;
-  const receivablesAllocationPct = totalAssets > 0 ? Number(((totalReceivablesPesos / totalAssets) * 100).toFixed(1)) : 0;
+  const receivablesAllocationPct = totalAssets > 0 ? Number(((totalExigiblePesos / totalAssets) * 100).toFixed(1)) : 0;
   const cashAllocationPct = totalAssets > 0 ? Number(((totalCashAndBanks / totalAssets) * 100).toFixed(1)) : 0;
 
   res.json({
@@ -3391,7 +3451,11 @@ app.get('/api/balance-general', (req, res) => {
         cuentas: liquidAccounts
       },
       exigible: {
-        totalPesos: totalReceivablesPesos,
+        totalPesos: totalExigiblePesos,
+        carteraClientesPesos: totalReceivablesPesos,
+        anticiposProveedoresPesos: totalSupplierAdvancesPesos,
+        suppliersWithCreditCount: suppliersWithCredit.length,
+        suppliersWithCredit,
         totalGrams18k: totalReceivablesGrams,
         activeDebtorsCount: activeDebtors.length,
         debtors: activeDebtors
