@@ -556,7 +556,12 @@ const App = {
     if (elCxcGrams) elCxcGrams.innerText = `Eq: ${(cxc.totalGrams || 0).toFixed(2)} g oro 18K`;
     
     if (elCxpPesos) elCxpPesos.innerText = `$${(cxp.totalPesos || 0).toLocaleString('es-CO')}`;
-    if (elCxpMo) elCxpMo.innerText = `Mano de obra adeudada: $${(cxp.totalManoDeObra || 0).toLocaleString('es-CO')}`;
+    if (elCxpMo) {
+      const creditInFav = Number(cxp.totalCreditInFavorPesos) || 0;
+      elCxpMo.innerText = creditInFav > 0
+        ? `Mano de obra: $${(cxp.totalManoDeObra || 0).toLocaleString('es-CO')} • A favor: +$${creditInFav.toLocaleString('es-CO')}`
+        : `Mano de obra adeudada: $${(cxp.totalManoDeObra || 0).toLocaleString('es-CO')}`;
+    }
 
     if (window.digitalScale) window.digitalScale.render();
     this.renderDashboardCartera();
@@ -4634,12 +4639,14 @@ const App = {
       if (type === 'pago_cxp' && totalCredited > 0 && entityId) {
         const sup = (this.suppliers || []).find(s => s.id === entityId);
         const currentDebt = sup ? Math.max(Number(sup.balanceDuePesos) || 0, Number(sup.balanceManoDeObra) || 0) : 0;
+        const prevCredit = sup ? (Number(sup.creditBalancePesos) || 0) : 0;
         if (totalCredited > currentDebt) {
           const excess = totalCredited - currentDebt;
+          const totalFav = prevCredit + excess;
           previewEl.style.display = 'block';
           previewEl.innerText = currentDebt > 0
             ? `Cubre la deuda actual ($${currentDebt.toLocaleString('es-CO')}) y quedan +$${excess.toLocaleString('es-CO')} como Saldo a Favor con este proveedor.`
-            : `Se abonarán +$${excess.toLocaleString('es-CO')} como Saldo a Favor (anticipo) con este proveedor.`;
+            : `Se abonarán +$${excess.toLocaleString('es-CO')} como Saldo a Favor (anticipo)${prevCredit > 0 ? ` • Acumulado: +$${totalFav.toLocaleString('es-CO')}` : ' con este proveedor'}.`;
         } else {
           previewEl.style.display = 'none';
           previewEl.innerText = '';
@@ -4663,6 +4670,10 @@ const App = {
 
     if (!entityId) {
       alert('Selecciona un cliente o proveedor válido.');
+      return;
+    }
+    if (cashVal < 0 || scrapG < 0 || scrapRate < 0) {
+      alert('Los valores de dinero, gramos y tarifa no pueden ser negativos.');
       return;
     }
     if (cashVal <= 0 && scrapG <= 0) {
@@ -6310,7 +6321,13 @@ const App = {
     if (cxcGramsBacking) cxcGramsBacking.innerText = `${((activos.exigible && activos.exigible.totalGrams18k) || 0).toFixed(2)} g 18K`;
 
     const cxcClientsCount = document.getElementById('bg-cxc-clients-count');
-    if (cxcClientsCount) cxcClientsCount.innerText = `${(activos.exigible && activos.exigible.activeDebtorsCount) || 0} joyerías con saldo`;
+    if (cxcClientsCount) {
+      const debCount = (activos.exigible && activos.exigible.activeDebtorsCount) || 0;
+      const supCreditCount = (activos.exigible && activos.exigible.suppliersWithCreditCount) || 0;
+      cxcClientsCount.innerText = supCreditCount > 0
+        ? `${debCount} joyerías • ${supCreditCount} proveedor(es) a favor`
+        : `${debCount} joyerías con saldo`;
+    }
 
     const listExig = document.getElementById('bg-list-exigible');
     if (listExig) {

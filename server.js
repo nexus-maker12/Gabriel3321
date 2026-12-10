@@ -2757,7 +2757,12 @@ function compileCashLedger(db) {
   (db.payments || []).filter(pay=>!domain.isDispatchRetal(pay)).forEach(pay=>{
     if(!['abono_cxc','pago_cxp'].includes(pay.type)) return;
     const received=pay.type==='abono_cxc';
-    const base={sourceType:'payment',sourceId:pay.id,date:pay.date,type:received?'ingreso':'egreso',category:received?'Abono Cartera Mayorista (CxC)':'Pago a Proveedor / Taller (CxP)',entityType:received?'cliente':'proveedor',entityName:pay.entityName||'',reference:pay.reference||'',description:pay.notes||'Abono registrado'};
+    const creditAdded = Number(pay.creditAdded) || 0;
+    const debtReduced = Number(pay.debtReduced) || 0;
+    const defaultDesc = (!received && creditAdded > 0)
+      ? `Pago CxP ($${debtReduced.toLocaleString('es-CO')} deuda + $${creditAdded.toLocaleString('es-CO')} Saldo a Favor)`
+      : 'Abono registrado';
+    const base={sourceType:'payment',sourceId:pay.id,date:pay.date,type:received?'ingreso':'egreso',category:received?'Abono Cartera Mayorista (CxC)':'Pago a Proveedor / Taller (CxP)',entityType:received?'cliente':'proveedor',entityName:pay.entityName||'',reference:pay.reference||'',description:pay.notes||defaultDesc};
     const cash=Number(pay.amountPesos)||0;
     const scrap=Number(pay.scrapGoldGrams ?? pay.scrapGrams)||0;
     if(cash>0) ledger.push({...base,id:pay.id+'-money',method:resolvePaymentMoneyMethod(pay, db),amount:cash,scrapGrams:0});
