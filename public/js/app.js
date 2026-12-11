@@ -1615,6 +1615,7 @@ const App = {
           ${Number(pay.cash) > 0 ? `<p>${escapeHTML(pay.cashMethod || 'Efectivo')}: ${money(pay.cash)}</p>` : ''}
           ${Number(pay.transfer) > 0 ? `<p>${escapeHTML(pay.transferMethod || 'Transferencia')}: ${money(pay.transfer)}</p>` : ''}
           ${Number(pay.scrapGoldGrams) > 0 ? `<p>Retal 18K: ${grams(pay.scrapGoldGrams)} g × ${money(pay.scrapGoldRate)}/g = ${money(pay.scrapGoldAmount)}</p>` : ''}
+          ${Number(order.clientCreditApplied) > 0 ? `<p><strong>Saldo a favor aplicado: -${money(order.clientCreditApplied)}</strong></p>` : ''}
           ${Number(pay.creditAmount) > 0 ? `<p><strong>Saldo a cartera: ${money(pay.creditAmount)}</strong></p>` : ''}
         </section>
 

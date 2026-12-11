@@ -2029,11 +2029,14 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
   if (oldClient && newClient.id !== oldClient.id) {
     if (oldClientNextDebt !== null) {
       oldClient.currentDebtPesos = oldClientNextDebt;
-      oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(oldClient.currentDebtPesos / averages.promedioNacional) : 0;
     }
     if (nextOldClientCredit !== null) {
-      oldClient.creditBalancePesos = nextOldClientCredit;
+      const remDebt = Number(oldClient.currentDebtPesos) || 0;
+      const applied = Math.min(remDebt, nextOldClientCredit);
+      oldClient.currentDebtPesos = domain.money(remDebt - applied);
+      oldClient.creditBalancePesos = domain.money(nextOldClientCredit - applied);
     }
+    oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2((Number(oldClient.currentDebtPesos) || 0) / averages.promedioNacional) : 0;
   }
   newClient.currentDebtPesos = nextClientDebt;
   newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(nextClientDebt / averages.promedioNacional) : 0;
@@ -2112,15 +2115,19 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
   }
 
   if (client) {
+    const averages = calculateAverages(db);
+    if (creditAmount > 0) {
+      client.currentDebtPesos = domain.money(Math.max(0, (Number(client.currentDebtPesos) || 0) - creditAmount));
+    }
     const restoredClientCredit = Number(order.clientCreditApplied) || 0;
     if (restoredClientCredit > 0) {
-      client.creditBalancePesos = domain.money((Number(client.creditBalancePesos) || 0) + restoredClientCredit);
+      const totalCredit = domain.money((Number(client.creditBalancePesos) || 0) + restoredClientCredit);
+      const remDebt = Number(client.currentDebtPesos) || 0;
+      const appliedToDebt = Math.min(remDebt, totalCredit);
+      client.currentDebtPesos = domain.money(remDebt - appliedToDebt);
+      client.creditBalancePesos = domain.money(totalCredit - appliedToDebt);
     }
-    if (creditAmount > 0) {
-      const averages = calculateAverages(db);
-      client.currentDebtPesos = domain.money(Math.max(0, (Number(client.currentDebtPesos) || 0) - creditAmount));
-      client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
-    }
+    client.currentDebtGrams = averages.promedioNacional > 0 ? round2((Number(client.currentDebtPesos) || 0) / averages.promedioNacional) : 0;
   }
 
   db.orders = (db.orders || []).filter(o => o.id !== order.id);
