@@ -60,7 +60,7 @@ class DigitalScale {
   }
 
   setCustomSaleRate(rate) {
-    const parsed = Number(rate);
+    const parsed = (typeof AureaSafe !== 'undefined' && AureaSafe.parseMoney) ? AureaSafe.parseMoney(rate) : Number(rate);
     this.customSaleRate = String(rate).trim() !== '' && Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
     this.render();
   }
@@ -145,7 +145,9 @@ class DigitalScale {
 
     const saleRateInput = document.getElementById('scale-sale-rate-input');
     if (saleRateInput && document.activeElement !== saleRateInput) {
-      saleRateInput.value = saleRate;
+      saleRateInput.value = (typeof AureaSafe !== 'undefined' && AureaSafe.formatMoneyInput && saleRateInput.dataset?.moneyInput === '1')
+        ? (saleRate === 0 ? '0' : AureaSafe.formatMoneyInput(Math.round(saleRate)))
+        : saleRate;
     }
 
     const costElem = document.getElementById('scale-cost-display');

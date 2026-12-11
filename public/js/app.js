@@ -1,6 +1,20 @@
 const escapeHTML = value => AureaSafe.escapeHtml(value);
 // Áurea Mayoristas - Main Application Controller (Averaging & Dynamic Pricing Engine)
 const App = {
+  parseMoney(val) {
+    return (typeof AureaSafe !== 'undefined' && AureaSafe.parseMoney) ? AureaSafe.parseMoney(val) : (Number(val) || 0);
+  },
+  moneyVal(target, fallback = 0) {
+    return (typeof AureaSafe !== 'undefined' && AureaSafe.moneyValue) ? AureaSafe.moneyValue(target, fallback) : fallback;
+  },
+  setMoneyVal(target, val, opts) {
+    if (typeof AureaSafe !== 'undefined' && AureaSafe.setMoneyValue) {
+      AureaSafe.setMoneyValue(target, val, opts);
+      return;
+    }
+    const el = typeof target === 'string' ? document.getElementById(target) : target;
+    if (el) el.value = val ?? '';
+  },
   clearSessionData() {
     for(const key of ['items','clients','suppliers','orders','payments','categories','subcategories','paymentMethods','unregisteredPaymentMethods','usersList','dispatchCart','modulesCatalog']) this[key]=[];
     for(const key of ['stats','rates','averages','rolesCatalog','currentPermissions']) this[key]={};
@@ -252,6 +266,10 @@ const App = {
       });
     });
 
+    if (typeof AureaSafe !== 'undefined' && AureaSafe.initMoneyInputs) {
+      AureaSafe.initMoneyInputs(document);
+    }
+
     // Search input
     const searchInput = document.getElementById('inventory-search');
     if (searchInput) {
@@ -390,7 +408,7 @@ const App = {
     const cityElem = document.getElementById('newcli-city');
     if (cityElem) cityElem.value = '';
     const limitElem = document.getElementById('newcli-limit-pesos');
-    if (limitElem) limitElem.value = '50000000';
+    if (limitElem) this.setMoneyVal(limitElem, 50000000);
     const riskElem = document.getElementById('newcli-risk');
     if (riskElem) riskElem.value = 'A - Excelente';
     const balSec = document.getElementById('newcli-balance-section');
@@ -411,7 +429,7 @@ const App = {
     const catElem = document.getElementById('newsup-cat');
     if (catElem) catElem.value = 'Taller Nacional / Vaciado';
     const moElem = document.getElementById('newsup-mo');
-    if (moElem) moElem.value = '22000';
+    if (moElem) this.setMoneyVal(moElem, 22000);
     const contactElem = document.getElementById('newsup-contact');
     if (contactElem) contactElem.value = '';
     const phoneElem = document.getElementById('newsup-phone');
@@ -1046,10 +1064,10 @@ const App = {
 
   renderDespacho() {
     const retalRateInput=document.getElementById('pay-scrap-rate');
-    if(retalRateInput && !this.dispatchCart.length) retalRateInput.value=this.rates.retal_oro18k_compra ?? 0;
+    if(retalRateInput && !this.dispatchCart.length) this.setMoneyVal(retalRateInput, this.rates.retal_oro18k_compra ?? 0);
     const puroRateInput=document.getElementById('pay-puro-rate');
     if(puroRateInput && !this.dispatchCart.length) {
-      puroRateInput.value=Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
+      this.setMoneyVal(puroRateInput, Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0));
     }
     this.populateMonetaryMethodSelect(document.getElementById('pay-cash-method'), {
       preferredType: 'Efectivo',
@@ -1076,6 +1094,7 @@ const App = {
             const isHighRisk = selClient.riskLevel && selClient.riskLevel.includes('C');
             const isGood = selClient.riskLevel && selClient.riskLevel.includes('A');
             const badgeClass = isGood ? 'pos' : (isHighRisk ? 'neg' : 'accent-gold');
+            const cliFav = Number(selClient.creditBalancePesos) || 0;
             infoEl.innerHTML = `
               <span class="stat-badge ${badgeClass}" style="font-weight: 800;">
                 Calificación: ${escapeHTML(selClient.riskLevel || 'B - Normal')}
@@ -1083,6 +1102,7 @@ const App = {
               <span style="font-size: 0.8rem; color: var(--text-muted);">
                 Cupo Crédito: <strong style="color: var(--text-headings);">$${(selClient.creditLimitPesos || 0).toLocaleString('es-CO')}</strong> | 
                 Cartera Actual: <strong style="color: ${selClient.currentDebtPesos > 0 ? '#f87171' : '#34d399'};">$${(selClient.currentDebtPesos || 0).toLocaleString('es-CO')}</strong>
+                ${cliFav > 0 ? ` | Saldo a Favor: <strong style="color: #34d399;">+$${cliFav.toLocaleString('es-CO')}</strong>` : ''}
               </span>
             `;
           } else {
@@ -1108,7 +1128,7 @@ const App = {
           const saleInput = document.getElementById('despacho-sale-price-input');
           const weightInput = document.getElementById('despacho-weight-input');
           if (costHint) costHint.innerText = `Costo base: $${selItem.costPerGram.toLocaleString('es-CO')} /g`;
-          if (saleInput) saleInput.value = Math.round(selItem.costPerGram * 1.15); // Suggested default
+          if (saleInput) this.setMoneyVal(saleInput, Math.round(selItem.costPerGram * 1.15)); // Suggested default
           if (weightInput) weightInput.value = selItem.weightGrams || '';
         }
       };
@@ -1122,8 +1142,7 @@ const App = {
     const itemId = itemSelect ? itemSelect.value : '';
     const weightInput = document.getElementById('despacho-weight-input');
     const weightVal = parseFloat(weightInput?.value);
-    const priceInput = document.getElementById('despacho-sale-price-input');
-    const salePriceVal = parseFloat(priceInput?.value);
+    const salePriceVal = this.moneyVal('despacho-sale-price-input', 0);
 
     if (!itemId) {
       alert('Por favor selecciona una prenda o lote de oro de la lista.');
@@ -1219,9 +1238,9 @@ const App = {
           </td>
           <td class="text-right mono" style="font-size: 0.8rem; color: var(--text-dim);">$${row.costPerGram.toLocaleString('es-CO')}</td>
           <td class="text-right">
-            <input type="number" step="1000" min="0" value="${row.pricePerGram}" 
+            <input type="text" inputmode="numeric" data-money-input="1" value="${AureaSafe.formatMoneyInput(Math.round(row.pricePerGram || 0))}" 
               class="form-control mono"
-              style="width: 105px; text-align: right; border: 1px solid #10b981; color: #10b981; font-weight: 800; padding: 4px 6px; display: inline-block;"
+              style="width: 115px; text-align: right; border: 1px solid #10b981; color: #10b981; font-weight: 800; padding: 4px 6px; display: inline-block;"
               onchange="App.updateCartRow(${idx}, null, this.value)">
           </td>
           <td class="text-right mono" style="font-weight: 700; font-size: 0.82rem; color: ${marginG >= 0 ? '#34d399' : '#f87171'};">
@@ -1241,7 +1260,7 @@ const App = {
   updateCartRow(index, newWeight, newPrice) {
     const row=this.dispatchCart[index]; if(!row) return;
     const weight=newWeight===null?row.weightGrams:Math.round(Number(newWeight)*100)/100;
-    const price=newPrice===null?row.pricePerGram:Number(newPrice);
+    const price=newPrice===null?row.pricePerGram:Math.round(this.parseMoney(newPrice));
     const item=this.items.find(item=>item.id===row.itemId);
     if(!Number.isFinite(weight)||weight<=0||weight+this.dispatchCart.filter((c,i)=>i!==index&&c.itemId===row.itemId).reduce((sum,c)=>sum+c.weightGrams,0)>Number(item?.weightGrams)||!Number.isFinite(price)||price<=0) {alert('Revisa el peso disponible y el precio.');this.renderDispatchTable();return;}
     row.weightGrams=weight;row.pricePerGram=price;
@@ -1269,8 +1288,8 @@ const App = {
     this.applyDispatchSettlementModeUI();
     if (this.dispatchSettlementMode === 'puro_mo') {
       const puroRateEl = document.getElementById('pay-puro-rate');
-      if (puroRateEl && (!puroRateEl.value || Number(puroRateEl.value) === 0)) {
-        puroRateEl.value = Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
+      if (puroRateEl && (!puroRateEl.value || this.parseMoney(puroRateEl.value) === 0)) {
+        this.setMoneyVal(puroRateEl, Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0));
       }
     }
     this.calculatePaymentSettlement();
@@ -1288,10 +1307,10 @@ const App = {
   onDispatchMoRateInput() {
     this._lastDispatchMoEdited = 'rate';
     const cartGrams = this.dispatchCart.reduce((a, c) => a + (Number(c.weightGrams) || 0), 0);
-    const rate = Math.max(0, parseFloat(document.getElementById('pay-mo-rate')?.value) || 0);
+    const rate = Math.max(0, Math.round(this.moneyVal('pay-mo-rate', 0)));
     const totalEl = document.getElementById('pay-mo-total');
     if (totalEl) {
-      totalEl.value = cartGrams > 0 && rate > 0 ? Math.round(cartGrams * rate) : (rate === 0 ? '' : '0');
+      this.setMoneyVal(totalEl, cartGrams > 0 && rate > 0 ? Math.round(cartGrams * rate) : (rate === 0 ? '' : 0));
     }
     this.calculatePaymentSettlement();
   },
@@ -1299,10 +1318,10 @@ const App = {
   onDispatchMoTotalInput() {
     this._lastDispatchMoEdited = 'total';
     const cartGrams = this.dispatchCart.reduce((a, c) => a + (Number(c.weightGrams) || 0), 0);
-    const total = Math.max(0, parseFloat(document.getElementById('pay-mo-total')?.value) || 0);
+    const total = Math.max(0, Math.round(this.moneyVal('pay-mo-total', 0)));
     const rateEl = document.getElementById('pay-mo-rate');
     if (rateEl) {
-      rateEl.value = cartGrams > 0 && total > 0 ? Math.round(total / cartGrams) : (total === 0 ? '' : '0');
+      this.setMoneyVal(rateEl, cartGrams > 0 && total > 0 ? Math.round(total / cartGrams) : (total === 0 ? '' : 0));
     }
     this.calculatePaymentSettlement();
   },
@@ -1325,8 +1344,8 @@ const App = {
     const cartCost = this.dispatchCart.reduce((a, c) => a + (Number(c.subtotalCost) || 0), 0);
     const baseTotal = totalAmount !== undefined ? totalAmount : cartPesos;
 
-    const cashAmount = Math.max(0, Math.round(parseFloat(document.getElementById('pay-cash-amount')?.value) || 0));
-    const transferAmount = Math.max(0, Math.round(parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0));
+    const cashAmount = Math.max(0, Math.round(this.moneyVal('pay-cash-amount', 0)));
+    const transferAmount = Math.max(0, Math.round(this.moneyVal('pay-transfer-amount', 0)));
     const elSumP = document.getElementById('despacho-summary-pesos');
     const elMargin = document.getElementById('despacho-summary-margin');
     const creditElem = document.getElementById('pay-credit-balance');
@@ -1336,18 +1355,18 @@ const App = {
     if (this.dispatchSettlementMode === 'puro_mo') {
       const moRateEl = document.getElementById('pay-mo-rate');
       const moTotalEl = document.getElementById('pay-mo-total');
-      let moRate = Math.max(0, Math.round(parseFloat(moRateEl?.value) || 0));
-      let moTotal = Math.max(0, Math.round(parseFloat(moTotalEl?.value) || 0));
+      let moRate = Math.max(0, Math.round(this.moneyVal(moRateEl, 0)));
+      let moTotal = Math.max(0, Math.round(this.moneyVal(moTotalEl, 0)));
       if (this._lastDispatchMoEdited === 'total') {
         moRate = cartGrams > 0 ? Math.round(moTotal / cartGrams) : 0;
-        if (moRateEl && moTotalEl?.value !== '') moRateEl.value = moRate;
+        if (moRateEl && moTotalEl?.value !== '') this.setMoneyVal(moRateEl, moRate);
       } else {
         moTotal = Math.round(cartGrams * moRate);
-        if (moTotalEl && moRateEl?.value !== '') moTotalEl.value = moTotal;
+        if (moTotalEl && moRateEl?.value !== '') this.setMoneyVal(moTotalEl, moTotal);
       }
 
       const puroGrams = Math.max(0, Math.round((parseFloat(document.getElementById('pay-puro-grams')?.value) || 0) * 100) / 100);
-      const puroRate = Math.max(0, Math.round(parseFloat(document.getElementById('pay-puro-rate')?.value) || 0));
+      const puroRate = Math.max(0, Math.round(this.moneyVal('pay-puro-rate', 0)));
       const puroAmount = Math.round(puroGrams * puroRate);
       const effectiveTotal = puroAmount + moTotal;
       const effectiveMargin = effectiveTotal - cartCost;
@@ -1375,7 +1394,7 @@ const App = {
     }
 
     const scrapGrams = Math.max(0, parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0);
-    const scrapRate = Math.max(0, parseFloat(document.getElementById('pay-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0));
+    const scrapRate = Math.max(0, this.moneyVal('pay-scrap-rate', this.rates.retal_oro18k_compra ?? 0));
     const scrapDeduction = Math.round(scrapGrams * scrapRate);
 
     const scrapValElem = document.getElementById('pay-scrap-calc');
@@ -1418,8 +1437,8 @@ const App = {
     const isPuroMode = this.dispatchSettlementMode === 'puro_mo';
     const cartGrams = Math.round(this.dispatchCart.reduce((acc, r) => acc + (Number(r.weightGrams) || 0), 0) * 100) / 100;
     const totalPesos = this.dispatchCart.reduce((acc, r) => acc + r.subtotal, 0);
-    const rawCash = parseFloat(document.getElementById('pay-cash-amount')?.value) || 0;
-    const rawTransfer = parseFloat(document.getElementById('pay-transfer-amount')?.value) || 0;
+    const rawCash = this.moneyVal('pay-cash-amount', 0);
+    const rawTransfer = this.moneyVal('pay-transfer-amount', 0);
     if (rawCash < 0 || rawTransfer < 0) {
       alert('Los abonos en efectivo y transferencia no pueden ser negativos.');
       return;
@@ -1434,9 +1453,9 @@ const App = {
 
     if (isPuroMode) {
       const rawPuroGrams = parseFloat(document.getElementById('pay-puro-grams')?.value) || 0;
-      const rawPuroRate = parseFloat(document.getElementById('pay-puro-rate')?.value) || 0;
-      const rawMoRate = parseFloat(document.getElementById('pay-mo-rate')?.value) || 0;
-      const rawMoTotal = parseFloat(document.getElementById('pay-mo-total')?.value) || 0;
+      const rawPuroRate = this.moneyVal('pay-puro-rate', 0);
+      const rawMoRate = this.moneyVal('pay-mo-rate', 0);
+      const rawMoTotal = this.moneyVal('pay-mo-total', 0);
       if (rawPuroGrams < 0 || rawPuroRate < 0 || rawMoRate < 0 || rawMoTotal < 0) {
         alert('Los valores de Oro Puro 24K y Mano de Obra no pueden ser negativos.');
         return;
@@ -1479,7 +1498,7 @@ const App = {
       };
     } else {
       const rawScrapGrams = parseFloat(document.getElementById('pay-scrap-grams')?.value) || 0;
-      const rawScrapRate = parseFloat(document.getElementById('pay-scrap-rate')?.value ?? this.rates.retal_oro18k_compra ?? 0) || 0;
+      const rawScrapRate = this.moneyVal('pay-scrap-rate', this.rates.retal_oro18k_compra ?? 0);
       if (rawScrapGrams < 0 || rawScrapRate < 0) {
         alert('Los valores del Retal 18K recibido no pueden ser negativos.');
         return;
@@ -1729,14 +1748,14 @@ const App = {
     const cityElem = document.getElementById('newcli-city');
     if (cityElem) cityElem.value = client.city || '';
     const limitElem = document.getElementById('newcli-limit-pesos');
-    if (limitElem) limitElem.value = client.creditLimitPesos ?? 50000000;
+    if (limitElem) this.setMoneyVal(limitElem, client.creditLimitPesos ?? 50000000);
     const riskElem = document.getElementById('newcli-risk');
     if (riskElem) riskElem.value = client.riskLevel || 'A - Excelente';
     const balSec = document.getElementById('newcli-balance-section');
     if (balSec) balSec.style.display = 'block';
     const debtPesosElem = document.getElementById('newcli-debt-pesos');
     const debtGramsElem = document.getElementById('newcli-debt-grams');
-    if (debtPesosElem) debtPesosElem.value = Number(client.currentDebtPesos) || 0;
+    if (debtPesosElem) this.setMoneyVal(debtPesosElem, Number(client.currentDebtPesos) || 0);
     if (debtGramsElem) {
       debtGramsElem.value = Number(client.currentDebtGrams) || 0;
       debtGramsElem.dataset.manual = '0';
@@ -1746,7 +1765,7 @@ const App = {
       debtPesosElem.oninput = () => {
         if (debtGramsElem.dataset.manual !== '1') {
           const avgNat = Number(this.averages?.promedioNacional) || 0;
-          const pesos = Number(debtPesosElem.value) || 0;
+          const pesos = this.parseMoney(debtPesosElem.value) || 0;
           debtGramsElem.value = avgNat > 0 ? (pesos / avgNat).toFixed(2) : '0';
         }
       };
@@ -1766,7 +1785,7 @@ const App = {
     const documentNumber = document.getElementById('newcli-doc')?.value.trim() || '';
     const phone = document.getElementById('newcli-phone')?.value.trim() || '';
     const city = document.getElementById('newcli-city')?.value.trim() || '';
-    const creditLimitPesos = Number(document.getElementById('newcli-limit-pesos')?.value ?? 50000000);
+    const creditLimitPesos = this.moneyVal('newcli-limit-pesos', 50000000);
     const riskLevel = document.getElementById('newcli-risk')?.value || 'A - Excelente';
 
     if (!tradeName) {
@@ -1790,7 +1809,7 @@ const App = {
           const debtGramsEl = document.getElementById('newcli-debt-grams');
           const debtPesosRaw = debtPesosEl?.value;
           const debtGramsRaw = debtGramsEl?.value;
-          const nextPesos = debtPesosRaw === '' || debtPesosRaw === undefined ? (Number(existing?.currentDebtPesos) || 0) : Number(debtPesosRaw);
+          const nextPesos = debtPesosRaw === '' || debtPesosRaw === undefined ? (Number(existing?.currentDebtPesos) || 0) : this.parseMoney(debtPesosRaw);
           const isManualGrams = debtGramsEl?.dataset?.manual === '1' && debtGramsRaw !== '' && debtGramsRaw !== undefined;
           const nextGrams = isManualGrams ? Number(debtGramsRaw) : '';
           const pesosChanged = existing && nextPesos !== (Number(existing.currentDebtPesos) || 0);
@@ -1847,23 +1866,23 @@ const App = {
     const pesosInput = document.getElementById('edit-cli-bal-pesos');
     const gramsInput = document.getElementById('edit-cli-bal-grams');
     const creditInput = document.getElementById('edit-cli-bal-credit');
-    pesosInput.value = Number(client.currentDebtPesos) || 0;
+    this.setMoneyVal(pesosInput, Number(client.currentDebtPesos) || 0);
     gramsInput.value = Number(client.currentDebtGrams) || 0;
-    if (creditInput) creditInput.value = Number(client.creditBalancePesos) || 0;
+    if (creditInput) this.setMoneyVal(creditInput, Number(client.creditBalancePesos) || 0);
     gramsInput.dataset.manual = '0';
     gramsInput.oninput = () => { gramsInput.dataset.manual = '1'; };
     pesosInput.oninput = () => {
-      if (creditInput && Number(pesosInput.value) > 0) creditInput.value = 0;
+      if (creditInput && this.parseMoney(pesosInput.value) > 0) this.setMoneyVal(creditInput, 0);
       if (gramsInput.dataset.manual !== '1') {
         const avgNat = Number(this.averages?.promedioNacional) || 0;
-        const pesos = Number(pesosInput.value) || 0;
+        const pesos = this.parseMoney(pesosInput.value) || 0;
         gramsInput.value = avgNat > 0 ? (pesos / avgNat).toFixed(2) : '0';
       }
     };
     if (creditInput) {
       creditInput.oninput = () => {
-        if (Number(creditInput.value) > 0) {
-          pesosInput.value = 0;
+        if (this.parseMoney(creditInput.value) > 0) {
+          this.setMoneyVal(pesosInput, 0);
           gramsInput.value = '0';
         }
       };
@@ -1876,8 +1895,8 @@ const App = {
     const pesosRaw = document.getElementById('edit-cli-bal-pesos')?.value;
     const gramsEl = document.getElementById('edit-cli-bal-grams');
     const gramsRaw = gramsEl?.value;
-    const creditBalancePesos = Number(document.getElementById('edit-cli-bal-credit')?.value || 0);
-    const currentDebtPesos = Number(pesosRaw);
+    const creditBalancePesos = this.moneyVal('edit-cli-bal-credit', 0);
+    const currentDebtPesos = pesosRaw === '' || pesosRaw === undefined ? 0 : this.parseMoney(pesosRaw);
     if (!id || !Number.isFinite(currentDebtPesos) || currentDebtPesos < 0 || !Number.isFinite(creditBalancePesos) || creditBalancePesos < 0) {
       alert('Ingresa saldos válidos (mayores o iguales a cero).');
       return;
@@ -2031,24 +2050,24 @@ const App = {
     const baseDue = Math.max(Number(initialSupplier?.balanceDuePesos) || 0, baseMo);
     const otherDue = Math.max(0, baseDue - baseMo);
     moEl.oninput = () => {
-      const nextMo = Math.max(0, Number(moEl.value) || 0);
-      dueEl.value = Math.round(otherDue + nextMo);
-      if (creditEl && nextMo > 0) creditEl.value = 0;
+      const nextMo = Math.max(0, this.parseMoney(moEl.value) || 0);
+      this.setMoneyVal(dueEl, Math.round(otherDue + nextMo));
+      if (creditEl && nextMo > 0) this.setMoneyVal(creditEl, 0);
     };
     dueEl.oninput = () => {
-      const nextDue = Math.max(0, Number(dueEl.value) || 0);
-      const currentMo = Math.max(0, Number(moEl.value) || 0);
+      const nextDue = Math.max(0, this.parseMoney(dueEl.value) || 0);
+      const currentMo = Math.max(0, this.parseMoney(moEl.value) || 0);
       if (nextDue < currentMo) {
-        moEl.value = Math.round(nextDue);
+        this.setMoneyVal(moEl, Math.round(nextDue));
       }
-      if (creditEl && nextDue > 0) creditEl.value = 0;
+      if (creditEl && nextDue > 0) this.setMoneyVal(creditEl, 0);
     };
     if (creditEl) {
       creditEl.oninput = () => {
-        const nextCredit = Math.max(0, Number(creditEl.value) || 0);
+        const nextCredit = Math.max(0, this.parseMoney(creditEl.value) || 0);
         if (nextCredit > 0) {
-          moEl.value = 0;
-          dueEl.value = 0;
+          this.setMoneyVal(moEl, 0);
+          this.setMoneyVal(dueEl, 0);
         }
       };
     }
@@ -2067,7 +2086,7 @@ const App = {
     const catElem = document.getElementById('newsup-cat');
     if (catElem) catElem.value = sup.category || 'Taller Nacional / Vaciado';
     const moElem = document.getElementById('newsup-mo');
-    if (moElem) moElem.value = sup.manoDeObraPerGram ?? 0;
+    if (moElem) this.setMoneyVal(moElem, sup.manoDeObraPerGram ?? 0);
     const contactElem = document.getElementById('newsup-contact');
     if (contactElem) contactElem.value = sup.contact || '';
     const phoneElem = document.getElementById('newsup-phone');
@@ -2079,13 +2098,13 @@ const App = {
     const puroHandsElem = document.getElementById('newsup-puro-hands');
     if (puroHandsElem) puroHandsElem.value = Number(sup.puroInHandsGrams) || 0;
     const moBalElem = document.getElementById('newsup-mo-balance');
-    if (moBalElem) moBalElem.value = Number(sup.balanceManoDeObra) || 0;
+    if (moBalElem) this.setMoneyVal(moBalElem, Number(sup.balanceManoDeObra) || 0);
     const duePesosElem = document.getElementById('newsup-due-pesos');
-    if (duePesosElem) duePesosElem.value = Number(sup.balanceDuePesos) || 0;
+    if (duePesosElem) this.setMoneyVal(duePesosElem, Number(sup.balanceDuePesos) || 0);
     const dueGramsElem = document.getElementById('newsup-due-grams');
     if (dueGramsElem) dueGramsElem.value = Number(sup.balanceDueGrams) || 0;
     const creditElem = document.getElementById('newsup-credit-balance');
-    if (creditElem) creditElem.value = Number(sup.creditBalancePesos) || 0;
+    if (creditElem) this.setMoneyVal(creditElem, Number(sup.creditBalancePesos) || 0);
     this.bindSupplierBalanceSync(moBalElem, duePesosElem, sup, creditElem);
 
     const modal = document.getElementById('modal-new-supplier');
@@ -2098,7 +2117,7 @@ const App = {
     const id = document.getElementById('newsup-id').value;
     const name = document.getElementById('newsup-name').value.trim();
     const category = document.getElementById('newsup-cat').value;
-    const manoDeObraPerGram = parseFloat(document.getElementById('newsup-mo').value) || 0;
+    const manoDeObraPerGram = this.moneyVal('newsup-mo', 0);
     const contact = document.getElementById('newsup-contact').value.trim();
     const phone = document.getElementById('newsup-phone').value.trim();
     const city = document.getElementById('newsup-city').value.trim();
@@ -2121,10 +2140,10 @@ const App = {
         if (res.success) {
           const existing = this.suppliers.find(s => s.id === id);
           const puroHands = Number(document.getElementById('newsup-puro-hands')?.value ?? existing?.puroInHandsGrams ?? 0);
-          const moBalance = Number(document.getElementById('newsup-mo-balance')?.value ?? existing?.balanceManoDeObra ?? 0);
-          const duePesos = Number(document.getElementById('newsup-due-pesos')?.value ?? existing?.balanceDuePesos ?? 0);
+          const moBalance = this.moneyVal('newsup-mo-balance', Number(existing?.balanceManoDeObra ?? 0));
+          const duePesos = this.moneyVal('newsup-due-pesos', Number(existing?.balanceDuePesos ?? 0));
           const dueGrams = Number(document.getElementById('newsup-due-grams')?.value ?? existing?.balanceDueGrams ?? 0);
-          const creditBalance = Number(document.getElementById('newsup-credit-balance')?.value ?? existing?.creditBalancePesos ?? 0);
+          const creditBalance = this.moneyVal('newsup-credit-balance', Number(existing?.creditBalancePesos ?? 0));
           const changed = existing && (
             puroHands !== (Number(existing.puroInHandsGrams) || 0) ||
             moBalance !== (Number(existing.balanceManoDeObra) || 0) ||
@@ -2181,10 +2200,10 @@ const App = {
     const moEl = document.getElementById('edit-sup-bal-mo');
     const dueEl = document.getElementById('edit-sup-bal-due-pesos');
     const creditEl = document.getElementById('edit-sup-bal-credit');
-    moEl.value = Number(sup.balanceManoDeObra) || 0;
-    dueEl.value = Number(sup.balanceDuePesos) || 0;
+    this.setMoneyVal(moEl, Number(sup.balanceManoDeObra) || 0);
+    this.setMoneyVal(dueEl, Number(sup.balanceDuePesos) || 0);
     document.getElementById('edit-sup-bal-due-grams').value = Number(sup.balanceDueGrams) || 0;
-    if (creditEl) creditEl.value = Number(sup.creditBalancePesos) || 0;
+    if (creditEl) this.setMoneyVal(creditEl, Number(sup.creditBalancePesos) || 0);
     this.bindSupplierBalanceSync(moEl, dueEl, sup, creditEl);
     this.openModal('modal-edit-supplier-balance');
   },
@@ -2192,10 +2211,10 @@ const App = {
   async submitSupplierBalance() {
     const id = document.getElementById('edit-sup-bal-id')?.value;
     const puroInHandsGrams = Number(document.getElementById('edit-sup-bal-puro')?.value);
-    const balanceManoDeObra = Number(document.getElementById('edit-sup-bal-mo')?.value);
-    const balanceDuePesos = Number(document.getElementById('edit-sup-bal-due-pesos')?.value);
+    const balanceManoDeObra = this.moneyVal('edit-sup-bal-mo', 0);
+    const balanceDuePesos = this.moneyVal('edit-sup-bal-due-pesos', 0);
     const balanceDueGrams = Number(document.getElementById('edit-sup-bal-due-grams')?.value);
-    const creditBalancePesos = Number(document.getElementById('edit-sup-bal-credit')?.value || 0);
+    const creditBalancePesos = this.moneyVal('edit-sup-bal-credit', 0);
     if (!id || [puroInHandsGrams, balanceManoDeObra, balanceDuePesos, balanceDueGrams, creditBalancePesos].some(v => !Number.isFinite(v) || v < 0)) {
       alert('Todos los saldos deben ser números mayores o iguales a cero.');
       return;
@@ -2229,7 +2248,7 @@ const App = {
     const nameInput = document.getElementById('quick-sup-name');
     const name = nameInput ? nameInput.value.trim() : '';
     const category = document.getElementById('quick-sup-cat')?.value || 'Taller Nacional / Vaciado';
-    const manoDeObraPerGram = parseFloat(document.getElementById('quick-sup-mo')?.value) || 22000;
+    const manoDeObraPerGram = this.moneyVal('quick-sup-mo', 22000) || 22000;
     const phone = document.getElementById('quick-sup-phone')?.value.trim() || '';
     const city = document.getElementById('quick-sup-city')?.value.trim() || '';
 
@@ -3234,8 +3253,8 @@ const App = {
     const modeEl = document.getElementById('edit-rem-mode');
     if (modeEl) modeEl.value = mode;
     this._lastEditRemMoEdited = 'total';
-    document.getElementById('edit-rem-cash').value = Number(detail.cash) || 0;
-    document.getElementById('edit-rem-transfer').value = Number(detail.transfer) || 0;
+    this.setMoneyVal('edit-rem-cash', Number(detail.cash) || 0);
+    this.setMoneyVal('edit-rem-transfer', Number(detail.transfer) || 0);
     this.populateMonetaryMethodSelect(document.getElementById('edit-rem-cash-method'), {
       preferredType: 'Efectivo',
       currentValue: detail.cashMethod || ''
@@ -3245,15 +3264,15 @@ const App = {
       currentValue: detail.transferMethod || ''
     });
     document.getElementById('edit-rem-scrap-grams').value = Number(detail.scrapGoldGrams) || 0;
-    document.getElementById('edit-rem-scrap-rate').value = Number(detail.scrapGoldRate) || Number(this.rates?.retal_oro18k_compra) || 0;
+    this.setMoneyVal('edit-rem-scrap-rate', Number(detail.scrapGoldRate) || Number(this.rates?.retal_oro18k_compra) || 0);
     const puroGramsEl = document.getElementById('edit-rem-puro-grams');
     const puroRateEl = document.getElementById('edit-rem-puro-rate');
     const moRateEl = document.getElementById('edit-rem-mo-rate');
     const moTotalEl = document.getElementById('edit-rem-mo-total');
     if (puroGramsEl) puroGramsEl.value = Number(detail.puroGoldGrams) || 0;
-    if (puroRateEl) puroRateEl.value = Number(detail.puroGoldRate) || Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0);
-    if (moRateEl) moRateEl.value = Number(detail.manoDeObraChargeRate) || 0;
-    if (moTotalEl) moTotalEl.value = Number(detail.manoDeObraChargeAmount) || 0;
+    if (puroRateEl) this.setMoneyVal(puroRateEl, Number(detail.puroGoldRate) || Math.round(this.averages?.promedioPuro24k || this.rates?.oro24k_fino_benchmark || 0));
+    if (moRateEl) this.setMoneyVal(moRateEl, Number(detail.manoDeObraChargeRate) || 0);
+    if (moTotalEl) this.setMoneyVal(moTotalEl, Number(detail.manoDeObraChargeAmount) || 0);
     document.getElementById('edit-rem-notes').value = order.notes || '';
 
     this.onEditRemisionModeChange();
@@ -3272,18 +3291,18 @@ const App = {
   onEditRemMoRateInput() {
     this._lastEditRemMoEdited = 'rate';
     const totalGrams = this.editingRemisionLines.reduce((s, l) => s + (Number(l.weightGrams) || 0), 0);
-    const rate = Math.max(0, Math.round(parseFloat(document.getElementById('edit-rem-mo-rate')?.value) || 0));
+    const rate = Math.max(0, Math.round(this.moneyVal('edit-rem-mo-rate', 0)));
     const totalEl = document.getElementById('edit-rem-mo-total');
-    if (totalEl) totalEl.value = totalGrams > 0 ? Math.round(totalGrams * rate) : 0;
+    if (totalEl) this.setMoneyVal(totalEl, totalGrams > 0 ? Math.round(totalGrams * rate) : 0);
     this.recalcEditRemisionTotals();
   },
 
   onEditRemMoTotalInput() {
     this._lastEditRemMoEdited = 'total';
     const totalGrams = this.editingRemisionLines.reduce((s, l) => s + (Number(l.weightGrams) || 0), 0);
-    const total = Math.max(0, Math.round(parseFloat(document.getElementById('edit-rem-mo-total')?.value) || 0));
+    const total = Math.max(0, Math.round(this.moneyVal('edit-rem-mo-total', 0)));
     const rateEl = document.getElementById('edit-rem-mo-rate');
-    if (rateEl) rateEl.value = totalGrams > 0 ? Math.round(total / totalGrams) : 0;
+    if (rateEl) this.setMoneyVal(rateEl, totalGrams > 0 ? Math.round(total / totalGrams) : 0);
     this.recalcEditRemisionTotals();
   },
 
@@ -3309,7 +3328,7 @@ const App = {
           </div>
           <div>
             <label style="font-size: 0.68rem; color: var(--text-dim); display: block;">Precio/g ($)</label>
-            <input type="number" min="1" step="1" class="form-control mono" value="${line.pricePerGram}" oninput="App.updateEditRemisionLine(${idx}, 'pricePerGram', this.value)">
+            <input type="text" inputmode="numeric" data-money-input="1" class="form-control mono" value="${AureaSafe.formatMoneyInput(Math.round(line.pricePerGram || 0))}" oninput="App.updateEditRemisionLine(${idx}, 'pricePerGram', this.value)">
           </div>
           <div class="text-right">
             <label style="font-size: 0.68rem; color: var(--text-dim); display: block;">Subtotal</label>
@@ -3325,7 +3344,7 @@ const App = {
 
   updateEditRemisionLine(idx, field, val) {
     if (!this.editingRemisionLines[idx]) return;
-    this.editingRemisionLines[idx][field] = parseFloat(val) || 0;
+    this.editingRemisionLines[idx][field] = field === 'pricePerGram' ? this.parseMoney(val) : (parseFloat(val) || 0);
     const sub = Math.round((Number(this.editingRemisionLines[idx].weightGrams) || 0) * (Number(this.editingRemisionLines[idx].pricePerGram) || 0));
     const subEl = document.getElementById(`edit-rem-line-sub-${idx}`);
     if (subEl) subEl.innerText = `$${sub.toLocaleString('es-CO')}`;
@@ -3349,28 +3368,28 @@ const App = {
       lineTotalAmount += Math.round(g * p);
     });
     const mode = document.getElementById('edit-rem-mode')?.value === 'puro_mo' ? 'puro_mo' : 'normal';
-    const cash = Math.round(parseFloat(document.getElementById('edit-rem-cash')?.value) || 0);
-    const transfer = Math.round(parseFloat(document.getElementById('edit-rem-transfer')?.value) || 0);
+    const cash = Math.round(this.moneyVal('edit-rem-cash', 0));
+    const transfer = Math.round(this.moneyVal('edit-rem-transfer', 0));
     const scrapGrams = mode === 'puro_mo' ? 0 : (Number(document.getElementById('edit-rem-scrap-grams')?.value) || 0);
-    const scrapRate = mode === 'puro_mo' ? 0 : (Number(document.getElementById('edit-rem-scrap-rate')?.value) || 0);
+    const scrapRate = mode === 'puro_mo' ? 0 : this.moneyVal('edit-rem-scrap-rate', 0);
     const scrapAmt = Math.round(scrapGrams * scrapRate);
 
     let puroGrams = 0, puroRate = 0, puroAmount = 0, moRate = 0, moTotal = 0;
     let totalAmount = lineTotalAmount;
     if (mode === 'puro_mo') {
       puroGrams = Math.round((Number(document.getElementById('edit-rem-puro-grams')?.value) || 0) * 100) / 100;
-      puroRate = Math.round(Number(document.getElementById('edit-rem-puro-rate')?.value) || 0);
+      puroRate = Math.round(this.moneyVal('edit-rem-puro-rate', 0));
       puroAmount = Math.round(puroGrams * puroRate);
       const moRateEl = document.getElementById('edit-rem-mo-rate');
       const moTotalEl = document.getElementById('edit-rem-mo-total');
       if (this._lastEditRemMoEdited === 'rate') {
-        moRate = Math.round(parseFloat(moRateEl?.value) || 0);
+        moRate = Math.round(this.moneyVal(moRateEl, 0));
         moTotal = Math.round(totalGrams * moRate);
-        if (moTotalEl && moRateEl?.value !== '' && moRate >= 0) moTotalEl.value = moTotal;
+        if (moTotalEl && moRateEl?.value !== '' && moRate >= 0) this.setMoneyVal(moTotalEl, moTotal);
       } else {
-        moTotal = Math.round(parseFloat(moTotalEl?.value) || 0);
+        moTotal = Math.round(this.moneyVal(moTotalEl, 0));
         moRate = totalGrams > 0 ? Math.round(moTotal / totalGrams) : 0;
-        if (moRateEl && moTotalEl?.value !== '' && moTotal >= 0) moRateEl.value = moRate;
+        if (moRateEl && moTotalEl?.value !== '' && moTotal >= 0) this.setMoneyVal(moRateEl, moRate);
       }
       totalAmount = puroAmount + moTotal;
     }
@@ -4220,13 +4239,13 @@ const App = {
     const costEl = document.getElementById('compra-puro-cost');
     const totalEl = document.getElementById('compra-puro-total');
     if (gramsEl) gramsEl.value = '';
-    if (costEl) costEl.value = Number(this.averages?.promedioPuro24k ?? 0);
+    if (costEl) this.setMoneyVal(costEl, Number(this.averages?.promedioPuro24k ?? 0));
     if (totalEl) totalEl.value = '';
     const syncTotal = () => {
       if (!gramsEl || !costEl || !totalEl) return;
       const g = parseFloat(gramsEl.value) || 0;
-      const c = parseFloat(costEl.value) || 0;
-      totalEl.value = (g > 0 && c > 0) ? Math.round(g * c) : '';
+      const c = this.parseMoney(costEl.value) || 0;
+      this.setMoneyVal(totalEl, (g > 0 && c > 0) ? Math.round(g * c) : '');
     };
     if (gramsEl) gramsEl.oninput = syncTotal;
     if (costEl) costEl.oninput = syncTotal;
@@ -4253,9 +4272,9 @@ const App = {
     const supSelect = document.getElementById('compra-puro-supplier-select');
     if (supSelect) supSelect.value = purchase.supplierId || '';
     document.getElementById('compra-puro-grams').value = Number(purchase.grams) || 0;
-    document.getElementById('compra-puro-cost').value = Number(purchase.costPerGram) || 0;
+    this.setMoneyVal('compra-puro-cost', Number(purchase.costPerGram) || 0);
     const totalEl = document.getElementById('compra-puro-total');
-    if (totalEl) totalEl.value = Number(purchase.totalCost) || '';
+    if (totalEl) this.setMoneyVal(totalEl, Number(purchase.totalCost) || '');
     this.populateMonetaryMethodSelect(document.getElementById('compra-puro-method'), {
       preferredType: 'Transferencia',
       includeAllMonetary: true,
@@ -4272,8 +4291,9 @@ const App = {
   async submitCompraPuro() {
     const editId = document.getElementById('compra-puro-edit-id')?.value;
     const grams = parseFloat(document.getElementById('compra-puro-grams').value) || 0;
-    const costPerGram = parseFloat(document.getElementById('compra-puro-cost').value) || 0;
+    const costPerGram = this.moneyVal('compra-puro-cost', 0);
     const totalRaw = document.getElementById('compra-puro-total')?.value;
+    const totalParsed = this.parseMoney(totalRaw);
     const supplierId = document.getElementById('compra-puro-supplier-select').value;
     const paymentMethod = document.getElementById('compra-puro-method')?.value || '';
     const invoiceRef = document.getElementById('compra-puro-ref').value;
@@ -4285,8 +4305,8 @@ const App = {
     }
 
     const payload = { grams, costPerGram, supplierId, paymentMethod, invoiceRef, notes };
-    if (totalRaw !== undefined && totalRaw !== '' && Number(totalRaw) > 0) {
-      payload.totalCost = Number(totalRaw);
+    if (totalRaw !== undefined && totalRaw !== '' && totalParsed > 0) {
+      payload.totalCost = totalParsed;
     }
 
     try {
@@ -4424,7 +4444,7 @@ const App = {
       supSelect.onchange = () => {
         const sup = this.suppliers.find(s => s.id === supSelect.value);
         if (sup) {
-          document.getElementById('recep-mo-rate').value = sup.manoDeObraPerGram ?? 22000;
+          this.setMoneyVal('recep-mo-rate', sup.manoDeObraPerGram ?? 22000);
           document.getElementById('recep-puro-available-hint').innerText = `Oro puro en poder de este taller: ${sup.puroInHandsGrams || 0} g`;
         }
       };
@@ -4468,7 +4488,7 @@ const App = {
 
     document.getElementById('recep-grams-18k').value = Number(d.grams18kReceived) || 0;
     document.getElementById('recep-puro-used').value = Number(d.grams24kUsed) || 0;
-    document.getElementById('recep-mo-rate').value = this.getDeliveryMoRate(d);
+    this.setMoneyVal('recep-mo-rate', this.getDeliveryMoRate(d));
     this.populateRecepCategorySelect(d.category || linkedItem?.category || '');
     if (linkedItem?.subcategory) {
       this.populateSubcategorySelects({ 'recep-subcategory': linkedItem.subcategory });
@@ -4484,7 +4504,7 @@ const App = {
     const category = document.getElementById('recep-category').value;
     const subcategory = document.getElementById('recep-subcategory').value;
     const name = document.getElementById('recep-name').value;
-    const manoDeObraRate = Number(document.getElementById('recep-mo-rate').value || 0);
+    const manoDeObraRate = this.moneyVal('recep-mo-rate', 0);
 
     if (!supplierId || grams18kReceived <= 0) {
       alert('Selecciona el taller e ingresa los gramos recibidos.');
@@ -4640,7 +4660,7 @@ const App = {
     const scrapInput = document.getElementById('abono-scrap-grams');
     if (scrapInput) scrapInput.value = '';
     const rateInput = document.getElementById('abono-scrap-rate');
-    if (rateInput) rateInput.value = this.rates.retal_oro18k_compra ?? 0;
+    if (rateInput) this.setMoneyVal(rateInput, this.rates.retal_oro18k_compra ?? 0);
     const cashInput = document.getElementById('abono-cash-amount');
     if (cashInput) cashInput.value = '';
     const refInput = document.getElementById('abono-reference');
@@ -4652,13 +4672,13 @@ const App = {
 
   recalcAbonoTotal() {
     const scrapG = parseFloat(document.getElementById('abono-scrap-grams')?.value) || 0;
-    const scrapRate = parseFloat(document.getElementById('abono-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0);
+    const scrapRate = this.moneyVal('abono-scrap-rate', this.rates.retal_oro18k_compra ?? 0);
     const scrapVal = Math.round(scrapG * scrapRate);
 
     const calcEl = document.getElementById('abono-scrap-val-calc');
     if (calcEl) calcEl.innerText = `+$${scrapVal.toLocaleString('es-CO')}`;
 
-    const cashVal = parseFloat(document.getElementById('abono-cash-amount')?.value) || 0;
+    const cashVal = this.moneyVal('abono-cash-amount', 0);
     const totalCredited = Math.round(cashVal + scrapVal);
     const totalEl = document.getElementById('abono-total-credited-calc');
     if (totalEl) totalEl.innerText = `$${totalCredited.toLocaleString('es-CO')}`;
@@ -4699,9 +4719,9 @@ const App = {
     if (this._submittingAbono) return;
     const type = document.getElementById('abono-type').value;
     const entityId = document.getElementById('abono-entity-id').value;
-    const cashVal = parseFloat(document.getElementById('abono-cash-amount')?.value) || 0;
+    const cashVal = this.moneyVal('abono-cash-amount', 0);
     const scrapG = parseFloat(document.getElementById('abono-scrap-grams')?.value) || 0;
-    const scrapRate = parseFloat(document.getElementById('abono-scrap-rate')?.value) || (this.rates.retal_oro18k_compra ?? 0);
+    const scrapRate = this.moneyVal('abono-scrap-rate', this.rates.retal_oro18k_compra ?? 0);
     const method = document.getElementById('abono-method-select')?.value || 'Efectivo';
     const reference = document.getElementById('abono-reference')?.value || '';
 
@@ -4789,9 +4809,12 @@ const App = {
         if (document.getElementById('item-edit-id')?.value) return;
         const costInput = document.getElementById('item-cost-input');
         if (costInput) {
-          costInput.value = e.target.value === 'italiano' 
-            ? Number(this.averages?.promedioItaliano ?? 0) 
-            : Number(this.averages?.promedioNacional ?? 0);
+          this.setMoneyVal(
+            costInput,
+            e.target.value === 'italiano'
+              ? Number(this.averages?.promedioItaliano ?? 0)
+              : Number(this.averages?.promedioNacional ?? 0)
+          );
         }
       };
       catSelect.dispatchEvent(new Event('change'));
@@ -4822,7 +4845,7 @@ const App = {
     document.getElementById('item-name-input').value = item.name || '';
     document.getElementById('item-origin-input').value = item.origin || '';
     document.getElementById('item-weight-input').value = Number(item.weightGrams) || 0;
-    document.getElementById('item-cost-input').value = Number(item.costPerGram) || 0;
+    this.setMoneyVal('item-cost-input', Number(item.costPerGram) || 0);
     const descEl = document.getElementById('item-desc-input');
     if (descEl) descEl.value = item.description || '';
 
@@ -4838,7 +4861,7 @@ const App = {
     const category = document.getElementById('item-cat-input').value;
     const subcategory = document.getElementById('item-subcat-input').value;
     const weightGrams = parseFloat(document.getElementById('item-weight-input').value);
-    const costPerGram = parseFloat(document.getElementById('item-cost-input').value);
+    const costPerGram = this.moneyVal('item-cost-input', NaN);
     const origin = document.getElementById('item-origin-input').value.trim();
     const description = document.getElementById('item-desc-input')?.value.trim();
 
@@ -5306,7 +5329,7 @@ const App = {
     if (fromBalEl) fromBalEl.innerText = `Saldo actual: $${fromBal.toLocaleString('es-CO')}`;
     if (toBalEl) toBalEl.innerText = `Saldo actual: $${toBal.toLocaleString('es-CO')}`;
 
-    const amount = Math.round(parseFloat(document.getElementById('trf-amount')?.value) || 0);
+    const amount = Math.round(this.moneyVal('trf-amount', 0));
     if (previewEl) {
       if (amount > 0 && fromName && toName && fromName !== toName) {
         const nextFrom = fromBal - amount;
@@ -5328,7 +5351,7 @@ const App = {
     if (this._submittingTransfer) return;
     const fromMethod = document.getElementById('trf-from-method')?.value;
     const toMethod = document.getElementById('trf-to-method')?.value;
-    const amount = Math.round(parseFloat(document.getElementById('trf-amount')?.value) || 0);
+    const amount = Math.round(this.moneyVal('trf-amount', 0));
     const date = document.getElementById('trf-date')?.value || AureaSafe.dateKey();
     const reference = document.getElementById('trf-ref')?.value.trim() || '';
     const notes = document.getElementById('trf-notes')?.value.trim() || '';
@@ -5422,7 +5445,7 @@ const App = {
     const type = document.getElementById('mov-type').value;
     const category = document.getElementById('mov-category').value;
     const concept = document.getElementById('mov-concept').value.trim();
-    const amount = parseFloat(document.getElementById('mov-amount').value) || 0;
+    const amount = this.moneyVal('mov-amount', 0);
     const method = document.getElementById('mov-method').value;
     const reference = document.getElementById('mov-ref').value.trim();
     const date = document.getElementById('mov-date').value;
@@ -5630,7 +5653,7 @@ const App = {
 
     const saleInput = document.getElementById('despacho-sale-price-input');
     if (saleInput && details.saleRate > 0) {
-      saleInput.value = Math.round(details.saleRate);
+      this.setMoneyVal(saleInput, Math.round(details.saleRate));
     }
   },
 
@@ -5688,10 +5711,10 @@ const App = {
     const inputIt = document.getElementById('rate-input-it');
     const inputRetal = document.getElementById('rate-input-retal');
 
-    if (inputPuro) inputPuro.value = avgPuro;
-    if (inputNc) inputNc.value = avgNc;
-    if (inputIt) inputIt.value = avgIt;
-    if (inputRetal) inputRetal.value = retal;
+    if (inputPuro) this.setMoneyVal(inputPuro, avgPuro);
+    if (inputNc) this.setMoneyVal(inputNc, avgNc);
+    if (inputIt) this.setMoneyVal(inputIt, avgIt);
+    if (inputRetal) this.setMoneyVal(inputRetal, retal);
 
     const hintPuro = document.getElementById('rate-hint-puro');
     const hintNc = document.getElementById('rate-hint-nc');
@@ -5716,10 +5739,10 @@ const App = {
   },
 
   async submitRates() {
-    const promedioPuro24k = parseFloat(document.getElementById('rate-input-puro')?.value);
-    const promedioNacional = parseFloat(document.getElementById('rate-input-nc')?.value);
-    const promedioItaliano = parseFloat(document.getElementById('rate-input-it')?.value);
-    const retal_oro18k_compra = parseFloat(document.getElementById('rate-input-retal')?.value);
+    const promedioPuro24k = this.moneyVal('rate-input-puro', NaN);
+    const promedioNacional = this.moneyVal('rate-input-nc', NaN);
+    const promedioItaliano = this.moneyVal('rate-input-it', NaN);
+    const retal_oro18k_compra = this.moneyVal('rate-input-retal', NaN);
 
     if (isNaN(promedioPuro24k) || isNaN(promedioNacional) || isNaN(promedioItaliano) || isNaN(retal_oro18k_compra) ||
         promedioPuro24k < 0 || promedioNacional < 0 || promedioItaliano < 0 || retal_oro18k_compra < 0) {
@@ -7644,7 +7667,7 @@ const App = {
     }
     if (catInput) catInput.value = exp.category || 'Gastos Varios & Caja Menor';
     if (conceptInput) conceptInput.value = exp.concept || '';
-    if (amountInput) amountInput.value = exp.amount || '';
+    if (amountInput) this.setMoneyVal(amountInput, exp.amount || '');
     if (methodInput) {
       this.populateMonetaryMethodSelect(methodInput, {
         includeAllMonetary: true,
@@ -7670,7 +7693,7 @@ const App = {
     const date = document.getElementById('gasto-date').value;
     const category = document.getElementById('gasto-category').value;
     const concept = document.getElementById('gasto-concept').value.trim();
-    const amount = Number(document.getElementById('gasto-amount').value);
+    const amount = this.moneyVal('gasto-amount', 0);
     const method = document.getElementById('gasto-method').value;
     const beneficiary = document.getElementById('gasto-beneficiary').value.trim();
     const reference = document.getElementById('gasto-reference').value.trim();

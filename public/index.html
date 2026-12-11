@@ -518,7 +518,7 @@
               </div>
               <div class="calc-row">
                 <span class="calc-label" style="color: #10b981; font-weight: 700;">Precio Venta Negociado /g ($):</span>
-                <input type="number" id="scale-sale-rate-input" class="form-control mono" style="width: 140px; text-align: right; padding: 4px 8px; font-size: 1rem; font-weight: 800; border-color: #10b981;">
+                <input type="text" inputmode="numeric" data-money-input="1" id="scale-sale-rate-input" class="form-control mono" style="width: 140px; text-align: right; padding: 4px 8px; font-size: 1rem; font-weight: 800; border-color: #10b981;">
               </div>
               <div class="calc-row">
                 <span class="calc-label">Costo Base de la Operación:</span>
@@ -811,7 +811,7 @@
                 <label class="form-label" style="font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #34d399;">
                    Precio Venta Pactado ($/g):
                 </label>
-                <input type="number" step="1000" min="0" id="despacho-sale-price-input" class="form-control mono" placeholder="$ /g" style="font-size: 1.15rem; font-weight: 800; color: #10b981; background: var(--bg-surface-elevated); border-color: rgba(16,185,129,0.4);">
+                <input type="text" inputmode="numeric" data-money-input="1" id="despacho-sale-price-input" class="form-control mono" placeholder="$ /g" style="font-size: 1.15rem; font-weight: 800; color: #10b981; background: var(--bg-surface-elevated); border-color: rgba(16,185,129,0.4);">
               </div>
 
               <div>
@@ -921,7 +921,7 @@
                     <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 6px;">
                       Tarifa de compra ($/g):
                     </label>
-                    <input type="number" id="pay-scrap-rate" class="form-control mono" value="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.calculatePaymentSettlement()">
+                    <input type="text" inputmode="numeric" data-money-input="1" id="pay-scrap-rate" class="form-control mono" value="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.calculatePaymentSettlement()">
                   </div>
                 </div>
               </div>
@@ -954,7 +954,7 @@
                     <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 6px;">
                       Valoración Puro 24K ($/g):
                     </label>
-                    <input type="number" step="1" min="0" id="pay-puro-rate" class="form-control mono" value="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.calculatePaymentSettlement()">
+                    <input type="text" inputmode="numeric" data-money-input="1" id="pay-puro-rate" class="form-control mono" value="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.calculatePaymentSettlement()">
                   </div>
                 </div>
 
@@ -963,13 +963,13 @@
                     <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 6px;">
                       Mano de Obra ($/g):
                     </label>
-                    <input type="number" step="1" min="0" id="pay-mo-rate" class="form-control mono" placeholder="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.onDispatchMoRateInput()">
+                    <input type="text" inputmode="numeric" data-money-input="1" id="pay-mo-rate" class="form-control mono" placeholder="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.onDispatchMoRateInput()">
                   </div>
                   <div>
                     <label style="font-size: 0.75rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 6px;">
                       Total Mano de Obra ($):
                     </label>
-                    <input type="number" step="1" min="0" id="pay-mo-total" class="form-control mono" placeholder="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.onDispatchMoTotalInput()">
+                    <input type="text" inputmode="numeric" data-money-input="1" id="pay-mo-total" class="form-control mono" placeholder="0" style="font-size: 1rem; font-weight: 700; padding: 12px 14px;" oninput="App.onDispatchMoTotalInput()">
                   </div>
                 </div>
 
@@ -988,14 +988,14 @@
                   <label class="form-label" style="font-size: 0.78rem; font-weight: 700;">
                      Abono en Efectivo Bóveda ($):
                   </label>
-                  <input type="number" min="0" step="1" id="pay-cash-amount" class="form-control mono" placeholder="$ 0" style="font-size: 1.05rem; font-weight: 700;" oninput="App.calculatePaymentSettlement()">
+                  <input type="text" inputmode="numeric" data-money-input="1" id="pay-cash-amount" class="form-control mono" placeholder="$ 0" style="font-size: 1.05rem; font-weight: 700;" oninput="App.calculatePaymentSettlement()">
                   <select id="pay-cash-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;" title="Caja de efectivo que recibe el abono"></select>
                 </div>
                 <div>
                   <label class="form-label" style="font-size: 0.78rem; font-weight: 700;">
                      Abono en Transferencia ($):
                   </label>
-                  <input type="number" min="0" step="1" id="pay-transfer-amount" class="form-control mono" placeholder="$ 0" style="font-size: 1.05rem; font-weight: 700;" oninput="App.calculatePaymentSettlement()">
+                  <input type="text" inputmode="numeric" data-money-input="1" id="pay-transfer-amount" class="form-control mono" placeholder="$ 0" style="font-size: 1.05rem; font-weight: 700;" oninput="App.calculatePaymentSettlement()">
                   <select id="pay-transfer-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;" title="Cuenta bancaria que recibe la transferencia"></select>
                 </div>
               </div>
@@ -1326,7 +1326,7 @@
               </div>
               <div class="form-group" style="margin: 0;">
                 <label class="form-label" style="font-size: 0.72rem;">Mano de Obra /g ($):</label>
-                <input type="number" id="quick-sup-mo" class="form-control mono" placeholder="ej. 22000" value="22000">
+                <input type="text" inputmode="numeric" data-money-input="1" id="quick-sup-mo" class="form-control mono" placeholder="ej. 22000" value="22000">
               </div>
               <div class="form-group" style="margin: 0;">
                 <label class="form-label" style="font-size: 0.72rem;">Teléfono / WhatsApp:</label>
@@ -2591,7 +2591,7 @@
             <span id="rate-hint-puro" style="font-size: 0.72rem; text-transform: none; color: var(--text-dim);"></span>
           </label>
           <div style="position: relative;">
-            <input type="number" step="100" id="rate-input-puro" class="form-control mono" placeholder="ej. 405000" style="font-size: 1.05rem; font-weight: 700; color: #d3bd95; padding-left: 32px;">
+            <input type="text" inputmode="numeric" data-money-input="1" id="rate-input-puro" class="form-control mono" placeholder="ej. 405000" style="font-size: 1.05rem; font-weight: 700; color: #d3bd95; padding-left: 32px;">
             <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-weight: 700; color: var(--gold-primary);">$</span>
           </div>
         </div>
@@ -2603,7 +2603,7 @@
               <span id="rate-hint-nc" style="font-size: 0.72rem; text-transform: none; color: var(--text-dim);"></span>
             </label>
             <div style="position: relative;">
-              <input type="number" step="100" id="rate-input-nc" class="form-control mono" placeholder="ej. 259500" style="font-size: 1.05rem; font-weight: 700; color: #b79b68; padding-left: 32px;">
+              <input type="text" inputmode="numeric" data-money-input="1" id="rate-input-nc" class="form-control mono" placeholder="ej. 259500" style="font-size: 1.05rem; font-weight: 700; color: #b79b68; padding-left: 32px;">
               <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-weight: 700; color: #b79b68;">$</span>
             </div>
           </div>
@@ -2614,7 +2614,7 @@
               <span id="rate-hint-it" style="font-size: 0.72rem; text-transform: none; color: var(--text-dim);"></span>
             </label>
             <div style="position: relative;">
-              <input type="number" step="100" id="rate-input-it" class="form-control mono" placeholder="ej. 283800" style="font-size: 1.05rem; font-weight: 700; color: #34d399; padding-left: 32px;">
+              <input type="text" inputmode="numeric" data-money-input="1" id="rate-input-it" class="form-control mono" placeholder="ej. 283800" style="font-size: 1.05rem; font-weight: 700; color: #34d399; padding-left: 32px;">
               <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-weight: 700; color: #34d399;">$</span>
             </div>
           </div>
@@ -2626,7 +2626,7 @@
             <span style="font-size: 0.72rem; text-transform: none; color: var(--text-dim);">Tasa de recibo en despachos</span>
           </label>
           <div style="position: relative;">
-            <input type="number" step="100" id="rate-input-retal" class="form-control mono" placeholder="ej. 255000" style="font-size: 1.05rem; font-weight: 700; color: #f87171; padding-left: 32px;">
+            <input type="text" inputmode="numeric" data-money-input="1" id="rate-input-retal" class="form-control mono" placeholder="ej. 255000" style="font-size: 1.05rem; font-weight: 700; color: #f87171; padding-left: 32px;">
             <span style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-weight: 700; color: #f87171;">$</span>
           </div>
         </div>
@@ -2669,13 +2669,13 @@
           </div>
           <div class="form-group">
             <label class="form-label">Costo por Gramo ($/g):</label>
-            <input type="number" id="compra-puro-cost" class="form-control mono" placeholder="ej. 405000">
+            <input type="text" inputmode="numeric" data-money-input="1" id="compra-puro-cost" class="form-control mono" placeholder="ej. 405000">
           </div>
         </div>
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Total Factura ($) <span style="font-size: 0.72rem; color: var(--text-dim);">(Opcional: se calcula automático si lo dejas vacío)</span>:</label>
-            <input type="number" min="0" id="compra-puro-total" class="form-control mono" placeholder="Calculado automáticamente (gramos × costo/g)">
+            <input type="text" inputmode="numeric" data-money-input="1" id="compra-puro-total" class="form-control mono" placeholder="Calculado automáticamente (gramos × costo/g)">
           </div>
           <div class="form-group">
             <label class="form-label">Medio de Pago / Cuenta:</label>
@@ -2774,7 +2774,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Mano de Obra por Gramo ($/g):</label>
-            <input type="number" id="recep-mo-rate" class="form-control mono" placeholder="ej. 22000">
+            <input type="text" inputmode="numeric" data-money-input="1" id="recep-mo-rate" class="form-control mono" placeholder="ej. 22000">
           </div>
         </div>
 
@@ -2856,7 +2856,7 @@
             </div>
             <div class="form-group">
               <label class="form-label">Costo Base por Gramo ($/g):</label>
-              <input type="number" id="item-cost-input" class="form-control mono" placeholder="ej. 259500">
+              <input type="text" inputmode="numeric" data-money-input="1" id="item-cost-input" class="form-control mono" placeholder="ej. 259500">
             </div>
           </div>
 
@@ -3063,7 +3063,7 @@
 
         <div class="form-group">
           <label class="form-label">Monto Abonado en Dinero ($):</label>
-          <input type="number" id="abono-cash-amount" class="form-control mono" placeholder="$ 0" oninput="App.recalcAbonoTotal()">
+          <input type="text" inputmode="numeric" data-money-input="1" id="abono-cash-amount" class="form-control mono" placeholder="$ 0" oninput="App.recalcAbonoTotal()">
         </div>
 
         <!-- Scrap Gold / Retal payment input -->
@@ -3079,7 +3079,7 @@
             </div>
             <div>
               <label style="font-size: 0.72rem; color: var(--text-muted); display: block;">Tarifa de compra /g:</label>
-              <input type="number" id="abono-scrap-rate" class="form-control mono" style="padding: 10px 8px; font-size: 0.88rem;" oninput="App.recalcAbonoTotal()">
+              <input type="text" inputmode="numeric" data-money-input="1" id="abono-scrap-rate" class="form-control mono" style="padding: 10px 8px; font-size: 0.88rem;" oninput="App.recalcAbonoTotal()">
             </div>
           </div>
         </div>
@@ -3156,7 +3156,7 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Cupo de Crédito en Dinero ($):</label>
-            <input type="number" id="newcli-limit-pesos" class="form-control mono" value="50000000">
+            <input type="text" inputmode="numeric" data-money-input="1" id="newcli-limit-pesos" class="form-control mono" value="50000000">
           </div>
           <div class="form-group">
             <label class="form-label">Calificación / Nivel de Riesgo:</label>
@@ -3174,7 +3174,7 @@
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Saldo Cartera Actual ($):</label>
-              <input type="number" min="0" step="1" id="newcli-debt-pesos" class="form-control mono" placeholder="0">
+              <input type="text" inputmode="numeric" data-money-input="1" id="newcli-debt-pesos" class="form-control mono" placeholder="0">
             </div>
             <div class="form-group">
               <label class="form-label">Equivalente Gramos 18K (g) <span style="font-size: 0.72rem; color: var(--text-dim);">(Opcional / auto)</span>:</label>
@@ -3203,7 +3203,7 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Saldo en Pesos ($):</label>
-            <input type="number" min="0" step="1" id="edit-cli-bal-pesos" class="form-control mono" placeholder="0">
+            <input type="text" inputmode="numeric" data-money-input="1" id="edit-cli-bal-pesos" class="form-control mono" placeholder="0">
           </div>
           <div class="form-group">
             <label class="form-label">Equivalente Gramos 18K (g):</label>
@@ -3212,7 +3212,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">Saldo a Favor del Cliente ($):</label>
-          <input type="number" min="0" step="1" id="edit-cli-bal-credit" class="form-control mono" placeholder="0">
+          <input type="text" inputmode="numeric" data-money-input="1" id="edit-cli-bal-credit" class="form-control mono" placeholder="0">
         </div>
         <p style="font-size: 0.75rem; color: var(--text-dim); margin-top: 6px;">
           * Si dejas los gramos vacíos, se calculan automáticamente según el promedio nacional vigente.
@@ -3250,7 +3250,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Mano de Obra por Gramo ($/g):</label>
-            <input type="number" id="newsup-mo" class="form-control mono" placeholder="ej. 22000">
+            <input type="text" inputmode="numeric" data-money-input="1" id="newsup-mo" class="form-control mono" placeholder="ej. 22000">
           </div>
         </div>
         <div class="form-row">
@@ -3278,13 +3278,13 @@
             </div>
             <div class="form-group">
               <label class="form-label">Saldo Mano de Obra ($):</label>
-              <input type="number" min="0" step="1" id="newsup-mo-balance" class="form-control mono" placeholder="0">
+              <input type="text" inputmode="numeric" data-money-input="1" id="newsup-mo-balance" class="form-control mono" placeholder="0">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Saldo Total Deuda CxP ($):</label>
-              <input type="number" min="0" step="1" id="newsup-due-pesos" class="form-control mono" placeholder="0">
+              <input type="text" inputmode="numeric" data-money-input="1" id="newsup-due-pesos" class="form-control mono" placeholder="0">
             </div>
             <div class="form-group">
               <label class="form-label">Saldo Deuda en Gramos (g):</label>
@@ -3293,7 +3293,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Saldo a Favor con Proveedor ($):</label>
-            <input type="number" min="0" step="1" id="newsup-credit-balance" class="form-control mono" placeholder="0">
+            <input type="text" inputmode="numeric" data-money-input="1" id="newsup-credit-balance" class="form-control mono" placeholder="0">
           </div>
         </div>
       </div>
@@ -3321,13 +3321,13 @@
           </div>
           <div class="form-group">
             <label class="form-label">Saldo Mano de Obra ($):</label>
-            <input type="number" min="0" step="1" id="edit-sup-bal-mo" class="form-control mono" placeholder="0">
+            <input type="text" inputmode="numeric" data-money-input="1" id="edit-sup-bal-mo" class="form-control mono" placeholder="0">
           </div>
         </div>
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Saldo Total Deuda CxP ($):</label>
-            <input type="number" min="0" step="1" id="edit-sup-bal-due-pesos" class="form-control mono" placeholder="0">
+            <input type="text" inputmode="numeric" data-money-input="1" id="edit-sup-bal-due-pesos" class="form-control mono" placeholder="0">
           </div>
           <div class="form-group">
             <label class="form-label">Saldo Deuda en Gramos (g):</label>
@@ -3336,7 +3336,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">Saldo a Favor con Proveedor ($):</label>
-          <input type="number" min="0" step="1" id="edit-sup-bal-credit" class="form-control mono" placeholder="0">
+          <input type="text" inputmode="numeric" data-money-input="1" id="edit-sup-bal-credit" class="form-control mono" placeholder="0">
         </div>
       </div>
       <div class="modal-footer">
@@ -3634,7 +3634,7 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Monto a Trasladar ($):</label>
-            <input type="number" min="1" step="1" id="trf-amount" class="form-control mono" placeholder="$ 0" oninput="App.updateTransferPreview()">
+            <input type="text" inputmode="numeric" data-money-input="1" id="trf-amount" class="form-control mono" placeholder="$ 0" oninput="App.updateTransferPreview()">
           </div>
           <div class="form-group">
             <label class="form-label">Fecha del Traslado:</label>
@@ -3701,7 +3701,7 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Monto en Dinero ($):</label>
-            <input type="number" id="mov-amount" class="form-control mono" placeholder="$ 0" style="font-weight: 800; color: var(--text-headings);">
+            <input type="text" inputmode="numeric" data-money-input="1" id="mov-amount" class="form-control mono" placeholder="$ 0" style="font-weight: 800; color: var(--text-headings);">
           </div>
           <div class="form-group">
             <label class="form-label">Medio de Pago / Cuenta Afectada:</label>
@@ -3816,17 +3816,17 @@
             </div>
             <div class="form-group">
               <label class="form-label">Valoración Puro 24K ($/g):</label>
-              <input type="number" min="0" step="1" id="edit-rem-puro-rate" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+              <input type="text" inputmode="numeric" data-money-input="1" id="edit-rem-puro-rate" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
               <label class="form-label">Mano de Obra ($/g):</label>
-              <input type="number" min="0" step="1" id="edit-rem-mo-rate" class="form-control mono" oninput="App.onEditRemMoRateInput()">
+              <input type="text" inputmode="numeric" data-money-input="1" id="edit-rem-mo-rate" class="form-control mono" oninput="App.onEditRemMoRateInput()">
             </div>
             <div class="form-group">
               <label class="form-label">Total Mano de Obra ($):</label>
-              <input type="number" min="0" step="1" id="edit-rem-mo-total" class="form-control mono" oninput="App.onEditRemMoTotalInput()">
+              <input type="text" inputmode="numeric" data-money-input="1" id="edit-rem-mo-total" class="form-control mono" oninput="App.onEditRemMoTotalInput()">
             </div>
           </div>
         </div>
@@ -3834,12 +3834,12 @@
         <div class="form-row">
           <div class="form-group">
             <label class="form-label">Efectivo ($):</label>
-            <input type="number" min="0" step="1" id="edit-rem-cash" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+            <input type="text" inputmode="numeric" data-money-input="1" id="edit-rem-cash" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
             <select id="edit-rem-cash-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;"></select>
           </div>
           <div class="form-group">
             <label class="form-label">Transferencia Bancaria ($):</label>
-            <input type="number" min="0" step="1" id="edit-rem-transfer" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+            <input type="text" inputmode="numeric" data-money-input="1" id="edit-rem-transfer" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
             <select id="edit-rem-transfer-method" class="form-control" style="margin-top: 6px; font-size: 0.78rem;"></select>
           </div>
         </div>
@@ -3851,7 +3851,7 @@
           </div>
           <div class="form-group">
             <label class="form-label">Tarifa Retal ($/g):</label>
-            <input type="number" min="0" step="1" id="edit-rem-scrap-rate" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
+            <input type="text" inputmode="numeric" data-money-input="1" id="edit-rem-scrap-rate" class="form-control mono" oninput="App.recalcEditRemisionTotals()">
           </div>
         </div>
 
@@ -4079,7 +4079,7 @@
           <div class="form-row">
             <div class="form-group" style="flex: 1.2;">
               <label class="form-label">Monto del Egreso (COP $) *</label>
-              <input type="number" id="gasto-amount" class="form-control mono" placeholder="$ 0" required min="1" step="1" style="font-weight: 800; font-size: 1.1rem; color: #f87171;">
+              <input type="text" inputmode="numeric" data-money-input="1" id="gasto-amount" class="form-control mono" placeholder="$ 0" required style="font-weight: 800; font-size: 1.1rem; color: #f87171;">
             </div>
             <div class="form-group" style="flex: 1.3;">
               <label class="form-label">Medio de Pago / Cuenta *</label>
@@ -4254,9 +4254,9 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/safe.js?v=20261210d"></script>
-  <script src="js/balanza.js?v=20261210d"></script>
-  <script src="js/app.js?v=20261210d"></script>
-  <script src="js/aurea.js?v=20261210d"></script>
+  <script src="js/safe.js?v=20261210e"></script>
+  <script src="js/balanza.js?v=20261210e"></script>
+  <script src="js/app.js?v=20261210e"></script>
+  <script src="js/aurea.js?v=20261210e"></script>
 </body>
 </html>

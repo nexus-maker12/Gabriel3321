@@ -72,7 +72,7 @@ test('Cambiar de sesión elimina los datos del usuario anterior',()=>{
   const {app}=client();app.clients=[{name:'Privado'}];app.suppliers=[{name:'Privado'}];app.usersList=[{username:'Privado'}];app.clearSessionData();assert.equal(app.clients.length,0);assert.equal(app.suppliers.length,0);assert.equal(app.usersList.length,0);
 });
 test('El despacho utiliza la tarifa de retal configurada',()=>{
-  const {app,element}=client();app.rates={retal_oro18k_compra:50};app.renderDispatchTable=()=>{};app.renderDespacho();assert.equal(element('pay-scrap-rate').value,50);
+  const {app,element,context}=client();app.rates={retal_oro18k_compra:50};app.renderDispatchTable=()=>{};app.renderDespacho();assert.equal(context.AureaSafe.parseMoney(element('pay-scrap-rate').value),50);
 });
 
 test('El gramaje manual sincroniza entradas y descarta valores no finitos',()=>{
@@ -97,4 +97,15 @@ test('Los selectores de subcategoría reflejan dinámicamente las subcategorías
   assert.ok(element('recep-subcategory').innerHTML.includes('value="Tobilleras"'));
   app.currentUser={role:'auditor'};app.currentPermissions={};let calls=0;context.window.fetch=async()=>{calls++;return new Response('{}');};
   await app.apiFetch('/api/subcategories');assert.equal(calls,0);
+});
+test('Los campos de dinero formatean miles y millones y se parsean correctamente',()=>{
+  const {scale,context}=client();
+  const safe=context.AureaSafe;
+  assert.equal(safe.formatMoneyInput('1500000'),'1.500.000');
+  assert.equal(safe.formatMoneyInput('348000'),'348.000');
+  assert.equal(safe.parseMoney('1.500.000'),1500000);
+  assert.equal(safe.parseMoney('348.000'),348000);
+  assert.equal(safe.parseMoney('0'),0);
+  scale.setCustomSaleRate('355.000');
+  assert.equal(scale.getDetailsForCategory().saleRate,355000);
 });
