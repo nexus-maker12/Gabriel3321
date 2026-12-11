@@ -1414,6 +1414,9 @@
             <p class="page-subtitle">Administra cuentas bancarias de transferencias, cajas de efectivo, plazos de crédito mayorista y recepción de retal de oro 18K.</p>
           </div>
           <div class="header-actions">
+            <button id="pm-transfer-btn" class="btn btn-outline-gold" onclick="App.openTransferFundsModal()">
+              ⇄ Mover Dinero entre Cuentas
+            </button>
             <button id="pm-new-btn" class="btn btn-gold" onclick="App.openNewPaymentMethodModal()">
               + Nuevo Método de Pago
             </button>
@@ -1503,6 +1506,9 @@
             <p class="page-subtitle">Auditoría en tiempo real de entradas de dinero y oro, salidas a proveedores, créditos vivos y saldo exacto de cada peso.</p>
           </div>
           <div class="header-actions">
+            <button class="btn btn-outline-gold" onclick="App.openTransferFundsModal()">
+              ⇄ Mover entre Cuentas / Caja
+            </button>
             <button class="btn btn-outline-gold" onclick="App.openNewCashMovementModal()">
               + Registrar Movimiento / Gasto
             </button>
@@ -3597,6 +3603,65 @@
     </div>
   </div>
 
+  <!-- Modal: Mover Dinero entre Cuentas y Caja/Bóveda -->
+  <div class="modal-overlay" id="modal-transfer-funds">
+    <div class="modal-card" style="max-width: 580px;">
+      <div class="modal-header">
+        <h3>⇄ Mover Dinero entre Cuentas / Caja</h3>
+        <button class="modal-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 16px;">
+          Traslada fondos entre tus cuentas bancarias y la caja/bóveda de efectivo. No afecta utilidad ni se registra como gasto operativo.
+        </p>
+
+        <div class="form-row" style="align-items: flex-end;">
+          <div class="form-group" style="flex: 1;">
+            <label class="form-label">Cuenta / Caja Origen (Sale):</label>
+            <select id="trf-from-method" class="form-control" onchange="App.updateTransferPreview()"></select>
+            <div id="trf-from-balance" style="font-size: 0.76rem; color: var(--text-dim); margin-top: 4px;">Saldo actual: $0</div>
+          </div>
+          <div style="padding-bottom: 24px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="App.swapTransferMethods()" title="Intercambiar origen y destino">⇄</button>
+          </div>
+          <div class="form-group" style="flex: 1;">
+            <label class="form-label">Cuenta / Caja Destino (Entra):</label>
+            <select id="trf-to-method" class="form-control" onchange="App.updateTransferPreview()"></select>
+            <div id="trf-to-balance" style="font-size: 0.76rem; color: var(--text-dim); margin-top: 4px;">Saldo actual: $0</div>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Monto a Trasladar ($):</label>
+            <input type="number" min="1" step="1" id="trf-amount" class="form-control mono" placeholder="$ 0" oninput="App.updateTransferPreview()">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Fecha del Traslado:</label>
+            <input type="date" id="trf-date" class="form-control">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">N° Comprobante / Ref:</label>
+            <input type="text" id="trf-ref" class="form-control" placeholder="ej. TRF-001 / Consignación">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Concepto / Nota (Opcional):</label>
+            <input type="text" id="trf-notes" class="form-control" placeholder="ej. Consignación de efectivo a banco">
+          </div>
+        </div>
+
+        <div id="trf-preview-box" style="display: none; padding: 12px; border-radius: 8px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.82rem; color: var(--text-headings);"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-cancel">Cancelar</button>
+        <button class="btn btn-gold" onclick="App.submitTransferFunds()">Confirmar Traslado</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Registrar Movimiento de Caja / Gasto -->
   <div class="modal-overlay" id="modal-cash-movement">
     <div class="modal-card" style="max-width: 580px;">
@@ -4189,9 +4254,9 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/safe.js?v=20261210c"></script>
-  <script src="js/balanza.js?v=20261210c"></script>
-  <script src="js/app.js?v=20261210c"></script>
-  <script src="js/aurea.js?v=20261210c"></script>
+  <script src="js/safe.js?v=20261210d"></script>
+  <script src="js/balanza.js?v=20261210d"></script>
+  <script src="js/app.js?v=20261210d"></script>
+  <script src="js/aurea.js?v=20261210d"></script>
 </body>
 </html>

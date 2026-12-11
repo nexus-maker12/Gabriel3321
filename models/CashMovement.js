@@ -12,6 +12,8 @@ const CashMovementSchema = new mongoose.Schema({
   reference: { type: String, default: '' },
   beneficiary: { type: String, default: '' },
   thirdParty: { type: String, default: '' },
+  transferGroupId: { type: String, default: undefined },
+  isInternalTransfer: { type: Boolean, default: false },
   notes: { type: String, default: '' }
 }, { timestamps: true });
 

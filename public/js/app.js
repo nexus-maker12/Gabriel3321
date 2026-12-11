@@ -3604,6 +3604,8 @@ const App = {
     const canDeletePm = this.hasPermission('metodos-pago', 'canDelete');
     const newBtn = document.getElementById('pm-new-btn');
     if (newBtn) newBtn.style.display = canEditPm ? '' : 'none';
+    const transferBtn = document.getElementById('pm-transfer-btn');
+    if (transferBtn) transferBtn.style.display = (canEditPm || this.hasPermission('cuadre-caja', 'canEdit')) ? '' : 'none';
 
     let list = [...(this.paymentMethods || [])];
     const unreg = [...(this.unregisteredPaymentMethods || [])];
@@ -5218,6 +5220,149 @@ const App = {
       alert('Error al intentar reversar la operación.');
     } finally {
       this._reversingCuadre = false;
+    }
+  },
+
+  _getMethodCurrentBalance(methodName) {
+    if (!methodName) return 0;
+    const norm = String(methodName).trim().toLowerCase();
+    const pm = (this.paymentMethods || []).find(m => String(m.name || '').trim().toLowerCase() === norm);
+    if (pm && pm.stats && typeof pm.stats.balance === 'number') return pm.stats.balance;
+    const cuadreAcc = (this.cuadreData?.summary?.methodBalances || []).find(m => String(m.method || '').trim().toLowerCase() === norm);
+    if (cuadreAcc && typeof cuadreAcc.balance === 'number') return cuadreAcc.balance;
+    return 0;
+  },
+
+  async openTransferFundsModal(defaultFrom = '') {
+    if ((!this.paymentMethods || this.paymentMethods.length < 2) && typeof this.loadPaymentMethodsSummary === 'function') {
+      try { await this.loadPaymentMethodsSummary(); } catch (e) {}
+    }
+    const fromSel = document.getElementById('trf-from-method');
+    const toSel = document.getElementById('trf-to-method');
+    if (!fromSel || !toSel) return;
+
+    this.populateMonetaryMethodSelect(fromSel, { includeAllMonetary: true });
+    this.populateMonetaryMethodSelect(toSel, { includeAllMonetary: true });
+
+    if (fromSel.options.length < 2) {
+      alert('Necesitas al menos 2 cuentas o cajas activas (Bancos / Efectivo) para mover dinero entre ellas.');
+      return;
+    }
+
+    if (defaultFrom) {
+      fromSel.value = defaultFrom;
+    }
+    if (toSel.value === fromSel.value) {
+      const alt = Array.from(toSel.options).find(opt => opt.value !== fromSel.value);
+      if (alt) toSel.value = alt.value;
+    }
+
+    const amountEl = document.getElementById('trf-amount');
+    if (amountEl) amountEl.value = '';
+    const dateEl = document.getElementById('trf-date');
+    if (dateEl) dateEl.value = AureaSafe.dateKey();
+    const refEl = document.getElementById('trf-ref');
+    if (refEl) refEl.value = '';
+    const notesEl = document.getElementById('trf-notes');
+    if (notesEl) notesEl.value = '';
+
+    this.updateTransferPreview();
+    this.openModal('modal-transfer-funds');
+  },
+
+  swapTransferMethods() {
+    const fromSel = document.getElementById('trf-from-method');
+    const toSel = document.getElementById('trf-to-method');
+    if (!fromSel || !toSel) return;
+    const prevFrom = fromSel.value;
+    fromSel.value = toSel.value;
+    toSel.value = prevFrom;
+    this.updateTransferPreview();
+  },
+
+  updateTransferPreview() {
+    const fromSel = document.getElementById('trf-from-method');
+    const toSel = document.getElementById('trf-to-method');
+    const fromBalEl = document.getElementById('trf-from-balance');
+    const toBalEl = document.getElementById('trf-to-balance');
+    const previewEl = document.getElementById('trf-preview-box');
+    if (!fromSel || !toSel) return;
+
+    const fromName = fromSel.value;
+    const toName = toSel.value;
+    const fromBal = this._getMethodCurrentBalance(fromName);
+    const toBal = this._getMethodCurrentBalance(toName);
+
+    if (fromBalEl) fromBalEl.innerText = `Saldo actual: $${fromBal.toLocaleString('es-CO')}`;
+    if (toBalEl) toBalEl.innerText = `Saldo actual: $${toBal.toLocaleString('es-CO')}`;
+
+    const amount = Math.round(parseFloat(document.getElementById('trf-amount')?.value) || 0);
+    if (previewEl) {
+      if (amount > 0 && fromName && toName && fromName !== toName) {
+        const nextFrom = fromBal - amount;
+        const nextTo = toBal + amount;
+        previewEl.style.display = 'block';
+        previewEl.innerHTML = `
+          <div><strong>Resumen del movimiento:</strong></div>
+          <div style="margin-top: 4px;">• ${escapeHTML(fromName)}: <span class="mono">$${fromBal.toLocaleString('es-CO')}</span> → <strong class="mono" style="color: ${nextFrom < 0 ? '#f87171' : 'var(--text-headings)'};">$${nextFrom.toLocaleString('es-CO')}</strong></div>
+          <div>• ${escapeHTML(toName)}: <span class="mono">$${toBal.toLocaleString('es-CO')}</span> → <strong class="mono" style="color: #34d399;">$${nextTo.toLocaleString('es-CO')}</strong></div>
+        `;
+      } else {
+        previewEl.style.display = 'none';
+        previewEl.innerHTML = '';
+      }
+    }
+  },
+
+  async submitTransferFunds() {
+    if (this._submittingTransfer) return;
+    const fromMethod = document.getElementById('trf-from-method')?.value;
+    const toMethod = document.getElementById('trf-to-method')?.value;
+    const amount = Math.round(parseFloat(document.getElementById('trf-amount')?.value) || 0);
+    const date = document.getElementById('trf-date')?.value || AureaSafe.dateKey();
+    const reference = document.getElementById('trf-ref')?.value.trim() || '';
+    const notes = document.getElementById('trf-notes')?.value.trim() || '';
+
+    if (!fromMethod || !toMethod) {
+      alert('Selecciona la cuenta origen y la cuenta destino.');
+      return;
+    }
+    if (fromMethod.trim().toLowerCase() === toMethod.trim().toLowerCase()) {
+      alert('La cuenta de origen y la cuenta destino deben ser diferentes.');
+      return;
+    }
+    if (!(amount > 0)) {
+      alert('Ingresa un monto mayor a cero para trasladar.');
+      return;
+    }
+
+    this._submittingTransfer = true;
+    try {
+      const res = await this.apiFetch('/api/cash-movements/transfer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromMethod, toMethod, amount, date, reference, notes })
+      }).then(r => r.json());
+
+      if (res.success) {
+        this.cuadreData = null;
+        this.balanceGeneralData = null;
+        this.gastosData = null;
+        alert(res.message || '¡Traslado de fondos registrado con éxito!');
+        this.closeAllModals();
+        await this.refreshAllData();
+        if (typeof this.loadPaymentMethodsSummary === 'function') {
+          await this.loadPaymentMethodsSummary();
+        }
+        this.render();
+      } else {
+        alert('Error al trasladar fondos: ' + (res.message || 'Verifica los datos.'));
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Error de conexión al registrar el traslado entre cuentas.');
+    } finally {
+      this._submittingTransfer = false;
     }
   },
 

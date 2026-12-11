@@ -1003,3 +1003,48 @@ test('Abonos a proveedor permiten sobrepago con Saldo a Favor, consumo automáti
   assert.equal(cliAfterRevPay.creditBalancePesos,0);
   assert.equal(cliAfterRevPay.currentDebtPesos,2000);
 });
+
+test('Transferencias internas mueven saldo entre cuentas/caja sin alterar gastos OPEX ni utilidad',async()=>{
+  const pmCaja=await api('/api/payment-methods','POST',{name:'Caja Fuerte Test',type:'Efectivo'});
+  const pmBanco=await api('/api/payment-methods','POST',{name:'Banco Prueba Test',type:'Transferencia',bank:'Bancolombia'});
+  assert.equal(pmCaja.status,201);
+  assert.equal(pmBanco.status,201);
+
+  // Ingreso inicial de $1.000.000 en Caja Fuerte Test
+  assert.equal((await api('/api/cash-movements','POST',{type:'ingreso',category:'Inyección de Capital',concept:'Base Caja',amount:1000000,method:'Caja Fuerte Test'})).status,201);
+
+  const bgBefore=(await api('/api/balance-general')).data;
+  const gastosBefore=(await api('/api/gastos-operativos')).data.summary.totalExpenses;
+
+  // Validaciones de transferencia
+  assert.equal((await api('/api/cash-movements/transfer','POST',{fromMethod:'Caja Fuerte Test',toMethod:'Caja Fuerte Test',amount:100000})).status,400);
+  assert.equal((await api('/api/cash-movements/transfer','POST',{fromMethod:'Caja Fuerte Test',toMethod:'Banco Prueba Test',amount:0})).status,400);
+  assert.equal((await api('/api/cash-movements/transfer','POST',{fromMethod:'Caja Fuerte Test',toMethod:'Crédito Mayorista (Plazo Pactado)',amount:100000})).status,400);
+
+  // Traslado válido de $350.000 de Caja Fuerte Test -> Banco Prueba Test
+  const trf=await api('/api/cash-movements/transfer','POST',{fromMethod:'Caja Fuerte Test',toMethod:'Banco Prueba Test',amount:350000,reference:'TRF-TEST-1'});
+  assert.equal(trf.status,201);
+  assert.ok(trf.data.transferGroupId);
+
+  const pmsAfter=(await api('/api/payment-methods')).data.paymentMethods;
+  assert.equal(pmsAfter.find(m=>m.name==='Caja Fuerte Test').stats.balance,650000);
+  assert.equal(pmsAfter.find(m=>m.name==='Banco Prueba Test').stats.balance,350000);
+
+  // No debe aparecer como gasto operativo ni cambiar utilidad/activos totales
+  const gastosAfter=(await api('/api/gastos-operativos')).data;
+  assert.equal(gastosAfter.summary.totalExpenses,gastosBefore);
+  assert.equal(gastosAfter.expenses.some(e=>e.transferGroupId===trf.data.transferGroupId),false);
+  assert.equal((await api('/api/gastos-operativos/'+trf.data.outflow.id,'DELETE')).status,400);
+
+  const bgAfter=(await api('/api/balance-general')).data;
+  assert.equal(bgAfter.activos.disponible.total,bgBefore.activos.disponible.total);
+  assert.equal(bgAfter.resultados.operatingExpenses,bgBefore.resultados.operatingExpenses);
+  assert.equal(bgAfter.resultados.otherOperatingIncome,bgBefore.resultados.otherOperatingIncome);
+  assert.equal(bgAfter.resultados.netProfit,bgBefore.resultados.netProfit);
+
+  // Reversar un lado de la transferencia elimina ambos lados y restaura los saldos
+  assert.equal((await api('/api/cash-movements/'+trf.data.outflow.id,'DELETE')).status,200);
+  const pmsRev=(await api('/api/payment-methods')).data.paymentMethods;
+  assert.equal(pmsRev.find(m=>m.name==='Caja Fuerte Test').stats.balance,1000000);
+  assert.equal(pmsRev.find(m=>m.name==='Banco Prueba Test').stats.balance,0);
+});

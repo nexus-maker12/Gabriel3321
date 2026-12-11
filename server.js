@@ -3060,6 +3060,83 @@ app.post('/api/cash-movements', asyncRoute(async (req,res) => {
   res.status(201).json({ success: true, movement: mov, message: 'Movimiento de caja registrado exitosamente.' });
 }));
 
+const isInternalTransferMov = m => Boolean(
+  m && (m.isInternalTransfer || m.transferGroupId || String(m.category || '').trim().toLowerCase() === 'transferencia interna')
+);
+
+app.post('/api/cash-movements/transfer', asyncRoute(async (req, res) => {
+  const db = await getDB();
+  if (!db.cashMovements) db.cashMovements = [];
+
+  const fromMethod = domain.text(req.body.fromMethod, 'Cuenta o caja origen', { required: true });
+  const toMethod = domain.text(req.body.toMethod, 'Cuenta o caja destino', { required: true });
+  if (normalizeMethodKey(fromMethod) === normalizeMethodKey(toMethod)) {
+    domain.fail('La cuenta de origen y la cuenta de destino deben ser diferentes.');
+  }
+  const fromKind = classifyMethodKind(fromMethod, db);
+  const toKind = classifyMethodKind(toMethod, db);
+  if (!['caja', 'banco'].includes(fromKind) || !['caja', 'banco'].includes(toKind)) {
+    domain.fail('Solo se pueden mover fondos entre cuentas bancarias y cajas/bóveda de efectivo.');
+  }
+
+  const amount = domain.money(domain.number(req.body.amount, 'Monto a transferir', { positive: true }));
+  if (amount <= 0) {
+    domain.fail('El monto a transferir debe ser mayor a cero.');
+  }
+
+  const dateVal = req.body.date
+    ? (/^\d{4}-\d{2}-\d{2}$/.test(req.body.date) ? req.body.date + 'T12:00:00-05:00' : req.body.date)
+    : new Date().toISOString();
+  const transferGroupId = 'trf-' + crypto.randomUUID();
+  const ref = domain.text(req.body.reference, 'Referencia', { fallback: 'TRF-' + Date.now().toString().slice(-6) });
+  const notes = domain.text(req.body.notes, 'Notas', { fallback: '' });
+  const customConcept = domain.text(req.body.concept, 'Concepto', { fallback: '' });
+  const baseStamp = Date.now() + '-' + Math.random().toString(36).substring(2, 6);
+
+  const outflow = {
+    id: `mov-trf-out-${baseStamp}`,
+    date: dateVal,
+    type: 'egreso',
+    category: 'Transferencia Interna',
+    concept: customConcept ? `${customConcept} (Salida hacia ${toMethod})` : `Traslado hacia ${toMethod}`,
+    amount,
+    method: fromMethod,
+    paymentMethod: fromMethod,
+    reference: ref,
+    thirdParty: toMethod,
+    transferGroupId,
+    isInternalTransfer: true,
+    notes: notes || `Movimiento interno de fondos: ${fromMethod} → ${toMethod}`
+  };
+
+  const inflow = {
+    id: `mov-trf-in-${baseStamp}`,
+    date: dateVal,
+    type: 'ingreso',
+    category: 'Transferencia Interna',
+    concept: customConcept ? `${customConcept} (Entrada desde ${fromMethod})` : `Traslado desde ${fromMethod}`,
+    amount,
+    method: toMethod,
+    paymentMethod: toMethod,
+    reference: ref,
+    thirdParty: fromMethod,
+    transferGroupId,
+    isInternalTransfer: true,
+    notes: notes || `Movimiento interno de fondos: ${fromMethod} → ${toMethod}`
+  };
+
+  db.cashMovements.unshift(inflow, outflow);
+  await writeDB(db);
+
+  res.status(201).json({
+    success: true,
+    transferGroupId,
+    outflow,
+    inflow,
+    message: `Traslado de $${amount.toLocaleString('es-CO')} registrado: ${fromMethod} → ${toMethod}.`
+  });
+}));
+
 app.delete('/api/cash-movements/:id', asyncRoute(async (req,res) => {
   const db = await getDB();
   if (!db.cashMovements) db.cashMovements = [];
@@ -3069,10 +3146,17 @@ app.delete('/api/cash-movements/:id', asyncRoute(async (req,res) => {
     return res.status(404).json({ success: false, message: 'Movimiento no encontrado.' });
   }
 
-  db.cashMovements = db.cashMovements.filter(m => m.id !== req.params.id);
+  if (mov.transferGroupId) {
+    db.cashMovements = db.cashMovements.filter(m => m.transferGroupId !== mov.transferGroupId);
+  } else {
+    db.cashMovements = db.cashMovements.filter(m => m.id !== req.params.id);
+  }
   await writeDB(db);
 
-  res.json({ success: true, message: 'Movimiento de caja eliminado.' });
+  res.json({
+    success: true,
+    message: mov.transferGroupId ? 'Transferencia interna reversada en ambas cuentas.' : 'Movimiento de caja eliminado.'
+  });
 }));
 
 // === MÓDULO DE GASTOS OPERATIVOS (OPEX) ===
@@ -3083,8 +3167,8 @@ app.get('/api/gastos-operativos', (req, res) => {
   const averages = calculateAverages(db);
   const puroBenchmark = Number(averages.promedioPuro24k ?? rates.oro24k_fino_benchmark ?? 0);
 
-  // Filter only operating expenses (type: egreso)
-  let expenses = allMovements.filter(m => m.type === 'egreso');
+  // Filter only operating expenses (type: egreso, excluding internal transfers between accounts)
+  let expenses = allMovements.filter(m => m.type === 'egreso' && !isInternalTransferMov(m));
 
   const { period, startDate, endDate, category, method, search } = req.query;
   const now = new Date();
@@ -3251,7 +3335,7 @@ app.put('/api/gastos-operativos/:id', asyncRoute(async (req,res) => {
   }
 
   const existing = db.cashMovements[idx];
-  if(existing.type!=='egreso') domain.fail('Este movimiento no es un gasto.');
+  if(existing.type!=='egreso' || isInternalTransferMov(existing)) domain.fail('Este movimiento no es un gasto operativo.');
   const updatedMethod = req.body.method || existing.method || existing.paymentMethod || 'Efectivo en Caja Bóveda Principal (COP)';
   db.cashMovements[idx] = {
     ...existing,
@@ -3282,7 +3366,7 @@ app.delete('/api/gastos-operativos/:id', asyncRoute(async (req,res) => {
     return res.status(404).json({ success: false, message: 'Gasto no encontrado.' });
   }
 
-  if(exp.type!=='egreso') domain.fail('Este movimiento no es un gasto.');
+  if(exp.type!=='egreso' || isInternalTransferMov(exp)) domain.fail('Este movimiento no es un gasto operativo.');
   db.cashMovements = db.cashMovements.filter(m => m.id !== req.params.id);
   await writeDB(db);
 
@@ -3484,9 +3568,9 @@ app.get('/api/balance-general', (req, res) => {
   const isCapitalInjection = m => m.type === 'ingreso' && (normCat(m.category).includes('capital') || normCat(m.category).includes('aporte'));
   const isProfitWithdrawal = m => m.type === 'egreso' && normCat(m.category).includes('retiro') && normCat(m.category).includes('utilidad');
   const cashMovs = db.cashMovements || [];
-  const operatingExpenses = cashMovs.filter(m => m.type === 'egreso' && !isProfitWithdrawal(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
+  const operatingExpenses = cashMovs.filter(m => m.type === 'egreso' && !isProfitWithdrawal(m) && !isInternalTransferMov(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
   const profitWithdrawals = cashMovs.filter(m => isProfitWithdrawal(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
-  const otherOperatingIncome = cashMovs.filter(m => m.type === 'ingreso' && !isCapitalInjection(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
+  const otherOperatingIncome = cashMovs.filter(m => m.type === 'ingreso' && !isCapitalInjection(m) && !isInternalTransferMov(m)).reduce((acc, m) => acc + (Number(m.amount) || 0), 0);
 
   const netProfit = grossProfit + otherOperatingIncome - operatingExpenses;
   const retainedEarnings = netProfit - profitWithdrawals;
