@@ -107,9 +107,9 @@ test('Calcula la liquidación en el servidor e impide pagos superiores a la vent
   body.paymentDetail={cash:100,scrapGoldGrams:2,scrapGoldRate:50,scrapGoldAmount:999999};
   const r=await api('/api/orders','POST',body);assert.equal(r.status,201);assert.equal(r.data.order.paymentDetail.scrapGoldAmount,100);assert.equal(r.data.order.paymentDetail.creditAmount,1800);
 });
-test('Abonar no permite aumentar la deuda, abonar cero ni cobrar más de lo adeudado',async()=>{
+test('Abonar no permite aumentar la deuda ni abonar cero o valores inválidos',async()=>{
   const client=await createClient(),item=await createItem();await api('/api/orders','POST',orderBody(client,item));
-  for(const amount of [-1,0,2001,'NaN']) assert.equal((await api('/api/payments','POST',{type:'abono_cxc',entityId:client.id,amountPesos:amount})).status,400);
+  for(const amount of [-1,0,'NaN']) assert.equal((await api('/api/payments','POST',{type:'abono_cxc',entityId:client.id,amountPesos:amount})).status,400);
   const pay=await api('/api/payments','POST',{type:'abono_cxc',entityId:client.id,amountPesos:2000});assert.equal(pay.status,201);
   const orders=(await api('/api/orders')).data.orders;assert.equal(orders.find(o=>o.clientId===client.id).status,'Pagado');
 });
@@ -962,9 +962,44 @@ test('Abonos a proveedor permiten sobrepago con Saldo a Favor, consumo automáti
   assert.equal(supAfterRevPay.balanceDuePesos,1400000);
   assert.equal(supAfterRevPay.balanceManoDeObra,1400000);
 
-  // Validar que clientes (abono_cxc) siguen rechazando sobrepagos
+  // Validar que clientes (abono_cxc) también soportan sobrepago con Saldo a Favor, descuento en próximo despacho y reversión contable
   const cli=await createClient();
-  const item=await createItem();
-  await api('/api/orders','POST',orderBody(cli,item));
-  assert.equal((await api('/api/payments','POST',{type:'abono_cxc',entityId:cli.id,amountPesos:2500})).status,400);
+  const item=await createItem(100);
+  const ord1=await api('/api/orders','POST',orderBody(cli,item,10,200)); // $2.000 deuda
+  assert.equal(ord1.status,201);
+  const bgCliBefore=(await api('/api/balance-general')).data;
+
+  // Cliente paga $2.500 sobre deuda de $2.000 -> $0 deuda, $500 Saldo a Favor
+  const payCli=await api('/api/payments','POST',{type:'abono_cxc',entityId:cli.id,amountPesos:2500,paymentMethod:'Efectivo'});
+  assert.equal(payCli.status,201);
+  assert.equal(payCli.data.payment.debtReduced,2000);
+  assert.equal(payCli.data.payment.creditAdded,500);
+  assert.equal(payCli.data.entity.currentDebtPesos,0);
+  assert.equal(payCli.data.entity.creditBalancePesos,500);
+
+  const bgCliAfterPay=(await api('/api/balance-general')).data;
+  assert.equal(bgCliAfterPay.pasivos.anticiposClientesPesos,500);
+  assert.equal(bgCliAfterPay.patrimonio.netWorth,bgCliBefore.patrimonio.netWorth);
+  assert.equal(bgCliAfterPay.activos.total-bgCliAfterPay.pasivos.total,bgCliAfterPay.patrimonio.netWorth);
+
+  // Nuevo despacho a crédito de $1.000 consume los $500 a favor y deja $500 netos en cartera
+  const ord2=await api('/api/orders','POST',orderBody(cli,item,5,200));
+  assert.equal(ord2.status,201);
+  assert.equal(ord2.data.order.clientCreditApplied,500);
+  assert.equal(ord2.data.order.paymentDetail.creditAmount,500);
+  assert.equal(ord2.data.order.outstandingAmount,500);
+  assert.equal(ord2.data.client.creditBalancePesos,0);
+  assert.equal(ord2.data.client.currentDebtPesos,500);
+
+  // Reversar ord2 restaura los $500 de Saldo a Favor del cliente
+  assert.equal((await api('/api/orders/'+ord2.data.order.id,'DELETE')).status,200);
+  const cliAfterRevOrd=(await api('/api/clients')).data.clients.find(c=>c.id===cli.id);
+  assert.equal(cliAfterRevOrd.creditBalancePesos,500);
+  assert.equal(cliAfterRevOrd.currentDebtPesos,0);
+
+  // Reversar el pago de $2.500 quita los $500 a favor y restaura la deuda de $2.000
+  assert.equal((await api('/api/payments/'+payCli.data.payment.id,'DELETE')).status,200);
+  const cliAfterRevPay=(await api('/api/clients')).data.clients.find(c=>c.id===cli.id);
+  assert.equal(cliAfterRevPay.creditBalancePesos,0);
+  assert.equal(cliAfterRevPay.currentDebtPesos,2000);
 });

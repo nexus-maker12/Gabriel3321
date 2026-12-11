@@ -13,6 +13,7 @@ const ClientSchema = new mongoose.Schema({
   creditLimitPesos: { type: Number, default: 50000000 },
   currentDebtPesos: { type: Number, default: 0 },
   currentDebtGrams: { type: Number, default: 0 },
+  creditBalancePesos: { type: Number, default: 0 },
   creditDays: { type: Number, default: 15 },
   riskLevel: { type: String, default: 'A - Excelente' }, // 'A - Excelente', 'B - Normal', 'C - Observación'
   lastPaymentDate: { type: String, default: null },

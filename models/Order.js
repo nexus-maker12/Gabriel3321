@@ -43,6 +43,7 @@ const OrderSchema = new mongoose.Schema({
   },
   status: { type: String, default: 'Pagado' },
   outstandingAmount: { type: Number, default: undefined },
+  clientCreditApplied: { type: Number, default: 0 },
   idempotencyKey: { type: String, default: undefined },
   requestFingerprint: { type: String, default: undefined },
   notes: { type: String, default: '' }

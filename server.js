@@ -578,6 +578,7 @@ app.get('/api/stats', (req, res) => {
 
   const totalCxCPesos = clients.reduce((acc, c) => acc + (Number(c.currentDebtPesos) || 0), 0);
   const totalCxCGrams = clients.reduce((acc, c) => acc + (Number(c.currentDebtGrams) || 0), 0);
+  const totalClientCreditInFavorPesos = clients.reduce((acc, c) => acc + (Number(c.creditBalancePesos) || 0), 0);
 
   const totalCxPPesos = suppliers.reduce((acc, s) => acc + (Number(s.balanceDuePesos) || 0), 0);
   const totalCxPGrams = suppliers.reduce((acc, s) => acc + (Number(s.balanceDueGrams) || 0), 0);
@@ -611,6 +612,7 @@ app.get('/api/stats', (req, res) => {
       cxc: {
         totalPesos: totalCxCPesos,
         totalGrams: Number(totalCxCGrams.toFixed(2)),
+        totalCreditInFavorPesos: totalClientCreditInFavorPesos,
         clientsWithDebt: clients.filter(c => (Number(c.currentDebtPesos) || 0) > 0).length
       },
       cxp: {
@@ -1593,6 +1595,7 @@ app.post('/api/clients', asyncRoute(async (req,res) => {
     creditLimitGrams: Number(req.body.creditLimitGrams ?? 150),
     currentDebtPesos: 0,
     currentDebtGrams: 0,
+    creditBalancePesos: 0,
     riskLevel: req.body.riskLevel || 'A - Excelente',
     status: 'activo',
     lastPaymentDate: new Date().toISOString().split('T')[0]
@@ -1632,6 +1635,12 @@ app.put('/api/clients/:id/balance', asyncRoute(async (req, res) => {
 
   const cl = db.clients[idx];
   const currentDebtPesos = domain.money(domain.number(req.body.currentDebtPesos ?? cl.currentDebtPesos ?? 0, 'Saldo en pesos', { min: 0 }));
+  const creditBalancePesos = domain.own(req.body, 'creditBalancePesos')
+    ? domain.money(domain.number(req.body.creditBalancePesos, 'Saldo a favor', { min: 0 }))
+    : (Number(cl.creditBalancePesos) || 0);
+  if (creditBalancePesos > 0 && currentDebtPesos > 0) {
+    domain.fail('Un cliente no puede tener deuda CxC y saldo a favor simultáneamente.');
+  }
   const averages = calculateAverages(db);
   const currentDebtGrams = (req.body.currentDebtGrams !== undefined && req.body.currentDebtGrams !== '')
     ? round2(domain.number(req.body.currentDebtGrams, 'Saldo en gramos', { min: 0 }))
@@ -1639,6 +1648,7 @@ app.put('/api/clients/:id/balance', asyncRoute(async (req, res) => {
 
   cl.currentDebtPesos = currentDebtPesos;
   cl.currentDebtGrams = currentDebtGrams;
+  cl.creditBalancePesos = creditBalancePesos;
   domain.refreshOrderBalances(db, cl.id);
 
   await writeDB(db);
@@ -1650,10 +1660,10 @@ app.delete('/api/clients/:id', asyncRoute(async (req,res) => {
   const client = db.clients.find(c => c.id === req.params.id);
   if (!client) return res.status(404).json({ success: false, message: 'Joyería no encontrada' });
 
-  if ((Number(client.currentDebtPesos) || 0) > 0 || (Number(client.currentDebtGrams) || 0) > 0) {
+  if ((Number(client.currentDebtPesos) || 0) > 0 || (Number(client.currentDebtGrams) || 0) > 0 || (Number(client.creditBalancePesos) || 0) > 0) {
     return res.status(400).json({
       success: false,
-      message: `No se puede eliminar la joyería "${client.tradeName || client.name}" porque tiene una cartera pendiente de $${(Number(client.currentDebtPesos) || 0).toLocaleString('es-CO')} (${Number(client.currentDebtGrams) || 0}g 18K). Debe estar a paz y salvo.`
+      message: `No se puede eliminar la joyería "${client.tradeName || client.name}" porque tiene una cartera pendiente de $${(Number(client.currentDebtPesos) || 0).toLocaleString('es-CO')} (${Number(client.currentDebtGrams) || 0}g 18K) o saldo a favor de $${(Number(client.creditBalancePesos) || 0).toLocaleString('es-CO')}. Debe estar a paz y salvo.`
     });
   }
 
@@ -1963,30 +1973,48 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
   }
 
   const creditLimit = domain.number(newClient.creditLimitPesos, 'Cupo del cliente', { fallback: 0 });
+  const oldClientCreditApplied = Number(existing.clientCreditApplied) || 0;
   let nextClientDebt = null;
   let oldClientNextDebt = null;
+  let nextOldClientCredit = null;
+  let nextNewClientCredit = null;
+  let finalClientCreditApplied = 0;
+  let finalNetCredit = creditAmount;
   if (oldClient && newClient.id === oldClient.id) {
-    const nextDebt = domain.money((Number(oldClient.currentDebtPesos) || 0) - oldCredit + creditAmount);
+    const availCredit = domain.money((Number(oldClient.creditBalancePesos) || 0) + oldClientCreditApplied);
+    finalClientCreditApplied = Math.min(availCredit, creditAmount);
+    finalNetCredit = domain.money(creditAmount - finalClientCreditApplied);
+    const nextDebt = domain.money((Number(oldClient.currentDebtPesos) || 0) - oldCredit + finalNetCredit);
     if (nextDebt < 0) {
       domain.fail('El nuevo saldo a crédito deja la cartera del cliente negativa porque ya tiene abonos aplicados. Reversa primero el abono o ajusta el pago.');
     }
-    if (creditAmount > oldCredit && nextDebt > creditLimit) {
+    if (finalNetCredit > oldCredit && nextDebt > creditLimit) {
       domain.fail('El nuevo saldo a crédito supera el cupo disponible del cliente.');
     }
     nextClientDebt = nextDebt;
+    nextNewClientCredit = domain.money(availCredit - finalClientCreditApplied);
   } else {
-    if (oldClient && oldCredit > 0) {
-      const oldDebt = Number(oldClient.currentDebtPesos) || 0;
-      if (oldCredit > oldDebt + 1e-6) {
-        domain.fail('Esta remisión ya tiene abonos aplicados en el cliente anterior; reversa primero los abonos antes de cambiar de cliente.');
+    if (oldClient) {
+      if (oldCredit > 0) {
+        const oldDebt = Number(oldClient.currentDebtPesos) || 0;
+        if (oldCredit > oldDebt + 1e-6) {
+          domain.fail('Esta remisión ya tiene abonos aplicados en el cliente anterior; reversa primero los abonos antes de cambiar de cliente.');
+        }
+        oldClientNextDebt = domain.money(Math.max(0, oldDebt - oldCredit));
       }
-      oldClientNextDebt = domain.money(Math.max(0, oldDebt - oldCredit));
+      if (oldClientCreditApplied > 0) {
+        nextOldClientCredit = domain.money((Number(oldClient.creditBalancePesos) || 0) + oldClientCreditApplied);
+      }
     }
-    const newNextDebt = domain.money((Number(newClient.currentDebtPesos) || 0) + creditAmount);
-    if (creditAmount > 0 && newNextDebt > creditLimit) {
+    const availNewCredit = Number(newClient.creditBalancePesos) || 0;
+    finalClientCreditApplied = Math.min(availNewCredit, creditAmount);
+    finalNetCredit = domain.money(creditAmount - finalClientCreditApplied);
+    const newNextDebt = domain.money((Number(newClient.currentDebtPesos) || 0) + finalNetCredit);
+    if (finalNetCredit > 0 && newNextDebt > creditLimit) {
       domain.fail('El saldo a crédito supera el cupo disponible del nuevo cliente.');
     }
     nextClientDebt = newNextDebt;
+    nextNewClientCredit = domain.money(availNewCredit - finalClientCreditApplied);
   }
 
   // Apply inventory, vault and client mutations only after all validations pass
@@ -1998,12 +2026,25 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     if (!db.puro24k) db.puro24k = { stockGrams: 0, purchases: [], deliveries: [] };
     db.puro24k.stockGrams = round2(Math.max(0, (Number(db.puro24k.stockGrams) || 0) + puroDelta));
   }
-  if (oldClient && newClient.id !== oldClient.id && oldClientNextDebt !== null) {
-    oldClient.currentDebtPesos = oldClientNextDebt;
-    oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(oldClient.currentDebtPesos / averages.promedioNacional) : 0;
+  if (oldClient && newClient.id !== oldClient.id) {
+    if (oldClientNextDebt !== null) {
+      oldClient.currentDebtPesos = oldClientNextDebt;
+      oldClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(oldClient.currentDebtPesos / averages.promedioNacional) : 0;
+    }
+    if (nextOldClientCredit !== null) {
+      oldClient.creditBalancePesos = nextOldClientCredit;
+    }
   }
   newClient.currentDebtPesos = nextClientDebt;
   newClient.currentDebtGrams = averages.promedioNacional > 0 ? round2(nextClientDebt / averages.promedioNacional) : 0;
+  newClient.creditBalancePesos = nextNewClientCredit;
+
+  const finalPaymentDetail = finalClientCreditApplied > 0
+    ? { ...paymentDetail, creditAmount: finalNetCredit }
+    : paymentDetail;
+  const finalPaymentType = (finalClientCreditApplied > 0 && finalNetCredit === 0 && paymentType === 'Credito')
+    ? 'Contado'
+    : (finalClientCreditApplied > 0 && finalNetCredit < totalAmount && paymentType === 'Credito' ? 'Mixto' : paymentType);
 
   db.orders[orderIdx] = {
     ...existing,
@@ -2017,11 +2058,12 @@ app.put('/api/orders/:id', asyncRoute(async (req, res) => {
     totalCostAmount,
     totalAmount,
     grossMargin: totalAmount - totalCostAmount,
-    paymentType,
+    paymentType: finalPaymentType,
     settlementMode,
-    paymentDetail,
-    status: creditAmount === 0 ? 'Pagado' : (creditAmount === totalAmount ? 'Pendiente' : 'Parcial'),
-    outstandingAmount: creditAmount,
+    paymentDetail: finalPaymentDetail,
+    clientCreditApplied: finalClientCreditApplied,
+    status: finalNetCredit === 0 ? 'Pagado' : (finalNetCredit === totalAmount ? 'Pendiente' : 'Parcial'),
+    outstandingAmount: finalNetCredit,
     notes: req.body.notes !== undefined ? domain.text(req.body.notes, 'Notas') : (existing.notes || '')
   };
 
@@ -2069,10 +2111,16 @@ app.delete('/api/orders/:id', asyncRoute(async (req, res) => {
     db.puro24k.stockGrams = round2(Math.max(0, (Number(db.puro24k.stockGrams) || 0) - puroGrams));
   }
 
-  if (client && creditAmount > 0) {
-    const averages = calculateAverages(db);
-    client.currentDebtPesos = domain.money(Math.max(0, (Number(client.currentDebtPesos) || 0) - creditAmount));
-    client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
+  if (client) {
+    const restoredClientCredit = Number(order.clientCreditApplied) || 0;
+    if (restoredClientCredit > 0) {
+      client.creditBalancePesos = domain.money((Number(client.creditBalancePesos) || 0) + restoredClientCredit);
+    }
+    if (creditAmount > 0) {
+      const averages = calculateAverages(db);
+      client.currentDebtPesos = domain.money(Math.max(0, (Number(client.currentDebtPesos) || 0) - creditAmount));
+      client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
+    }
   }
 
   db.orders = (db.orders || []).filter(o => o.id !== order.id);
@@ -2124,7 +2172,11 @@ app.delete('/api/payments/:id', asyncRoute(async (req, res) => {
     db.payments = (db.payments || []).filter(p => p.id !== payment.id);
     const client = (db.clients || []).find(c => c.id === payment.entityId);
     if (client) {
-      client.currentDebtPesos = domain.money((Number(client.currentDebtPesos) || 0) + totalCredited);
+      const availCredit = Number(client.creditBalancePesos) || 0;
+      const fromCredit = Math.min(availCredit, totalCredited);
+      const toDebt = domain.money(totalCredited - fromCredit);
+      client.creditBalancePesos = domain.money(availCredit - fromCredit);
+      client.currentDebtPesos = domain.money((Number(client.currentDebtPesos) || 0) + toDebt);
       client.currentDebtGrams = averages.promedioNacional > 0 ? round2(client.currentDebtPesos / averages.promedioNacional) : 0;
       const remainingClientPayments = (db.payments || [])
         .filter(p => p.type === 'abono_cxc' && p.entityId === client.id && !domain.isDispatchRetal(p))
@@ -2759,8 +2811,8 @@ function compileCashLedger(db) {
     const received=pay.type==='abono_cxc';
     const creditAdded = Number(pay.creditAdded) || 0;
     const debtReduced = Number(pay.debtReduced) || 0;
-    const defaultDesc = (!received && creditAdded > 0)
-      ? `Pago CxP ($${debtReduced.toLocaleString('es-CO')} deuda + $${creditAdded.toLocaleString('es-CO')} Saldo a Favor)`
+    const defaultDesc = creditAdded > 0
+      ? `${received ? 'Abono CxC' : 'Pago CxP'} ($${debtReduced.toLocaleString('es-CO')} ${received ? 'cartera' : 'deuda'} + $${creditAdded.toLocaleString('es-CO')} Saldo a Favor)`
       : 'Abono registrado';
     const base={sourceType:'payment',sourceId:pay.id,date:pay.date,type:received?'ingreso':'egreso',category:received?'Abono Cartera Mayorista (CxC)':'Pago a Proveedor / Taller (CxP)',entityType:received?'cliente':'proveedor',entityName:pay.entityName||'',reference:pay.reference||'',description:pay.notes||defaultDesc};
     const cash=Number(pay.amountPesos)||0;
@@ -3340,10 +3392,20 @@ app.get('/api/balance-general', (req, res) => {
   const totalAssets = totalCashAndBanks + totalExigiblePesos + inventorySummary.totalInventoryValue;
   const totalAssetsPuroGramsEq = puroBenchmark > 0 ? Number((totalAssets / puroBenchmark).toFixed(2)) : 0;
 
-  // 4. PASIVOS (Cuentas por Pagar Proveedores & Manos de Obra Talleres)
+  // 4. PASIVOS (Cuentas por Pagar Proveedores, Manos de Obra Talleres & Anticipos / Saldos a Favor Clientes)
   const totalPayablesPesos = suppliers.reduce((acc, s) => acc + Math.max(0,domain.supplierDebt(s)-(Number(s.balanceManoDeObra)||0)), 0);
   const totalManoDeObraDue = suppliers.reduce((acc, s) => acc + (Number(s.balanceManoDeObra) || 0), 0);
-  const totalLiabilities = suppliers.reduce((sum,supplier)=>sum+domain.supplierDebt(supplier),0);
+  const totalClientAdvancesPesos = clients.reduce((acc, c) => acc + (Number(c.creditBalancePesos) || 0), 0);
+  const clientsWithCredit = clients
+    .filter(c => (Number(c.creditBalancePesos) || 0) > 0)
+    .map(c => ({
+      id: c.id,
+      name: c.tradeName || c.name,
+      city: c.city,
+      creditBalancePesos: Number(c.creditBalancePesos) || 0
+    }))
+    .sort((a, b) => b.creditBalancePesos - a.creditBalancePesos);
+  const totalLiabilities = suppliers.reduce((sum,supplier)=>sum+domain.supplierDebt(supplier),0) + totalClientAdvancesPesos;
 
   const creditorsList = suppliers.filter(s => (Number(s.balanceDuePesos) || 0) > 0 || (Number(s.balanceManoDeObra) || 0) > 0).map(s => ({
     id: s.id,
@@ -3471,6 +3533,9 @@ app.get('/api/balance-general', (req, res) => {
       total: totalLiabilities,
       proveedoresPesos: totalPayablesPesos,
       manosDeObraTalleres: totalManoDeObraDue,
+      anticiposClientesPesos: totalClientAdvancesPesos,
+      clientsWithCreditCount: clientsWithCredit.length,
+      clientsWithCredit,
       creditors: creditorsList
     },
     patrimonio: {

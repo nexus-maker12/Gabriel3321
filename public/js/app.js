@@ -553,7 +553,12 @@ const App = {
     if (elAvgIt) elAvgIt.innerText = `$${avgItVal.toLocaleString('es-CO')}/g`;
 
     if (elCxcPesos) elCxcPesos.innerText = `$${(cxc.totalPesos || 0).toLocaleString('es-CO')}`;
-    if (elCxcGrams) elCxcGrams.innerText = `Eq: ${(cxc.totalGrams || 0).toFixed(2)} g oro 18K`;
+    if (elCxcGrams) {
+      const cliFav = Number(cxc.totalCreditInFavorPesos) || 0;
+      elCxcGrams.innerText = cliFav > 0
+        ? `Eq: ${(cxc.totalGrams || 0).toFixed(2)} g • A favor clientes: +$${cliFav.toLocaleString('es-CO')}`
+        : `Eq: ${(cxc.totalGrams || 0).toFixed(2)} g oro 18K`;
+    }
     
     if (elCxpPesos) elCxpPesos.innerText = `$${(cxp.totalPesos || 0).toLocaleString('es-CO')}`;
     if (elCxpMo) {
@@ -1840,17 +1845,28 @@ const App = {
     if (nameEl) nameEl.innerText = client.tradeName || client.name;
     const pesosInput = document.getElementById('edit-cli-bal-pesos');
     const gramsInput = document.getElementById('edit-cli-bal-grams');
+    const creditInput = document.getElementById('edit-cli-bal-credit');
     pesosInput.value = Number(client.currentDebtPesos) || 0;
     gramsInput.value = Number(client.currentDebtGrams) || 0;
+    if (creditInput) creditInput.value = Number(client.creditBalancePesos) || 0;
     gramsInput.dataset.manual = '0';
     gramsInput.oninput = () => { gramsInput.dataset.manual = '1'; };
     pesosInput.oninput = () => {
+      if (creditInput && Number(pesosInput.value) > 0) creditInput.value = 0;
       if (gramsInput.dataset.manual !== '1') {
         const avgNat = Number(this.averages?.promedioNacional) || 0;
         const pesos = Number(pesosInput.value) || 0;
         gramsInput.value = avgNat > 0 ? (pesos / avgNat).toFixed(2) : '0';
       }
     };
+    if (creditInput) {
+      creditInput.oninput = () => {
+        if (Number(creditInput.value) > 0) {
+          pesosInput.value = 0;
+          gramsInput.value = '0';
+        }
+      };
+    }
     this.openModal('modal-edit-client-balance');
   },
 
@@ -1859,12 +1875,13 @@ const App = {
     const pesosRaw = document.getElementById('edit-cli-bal-pesos')?.value;
     const gramsEl = document.getElementById('edit-cli-bal-grams');
     const gramsRaw = gramsEl?.value;
+    const creditBalancePesos = Number(document.getElementById('edit-cli-bal-credit')?.value || 0);
     const currentDebtPesos = Number(pesosRaw);
-    if (!id || !Number.isFinite(currentDebtPesos) || currentDebtPesos < 0) {
-      alert('Ingresa un saldo en pesos válido (mayor o igual a cero).');
+    if (!id || !Number.isFinite(currentDebtPesos) || currentDebtPesos < 0 || !Number.isFinite(creditBalancePesos) || creditBalancePesos < 0) {
+      alert('Ingresa saldos válidos (mayores o iguales a cero).');
       return;
     }
-    const payload = { currentDebtPesos };
+    const payload = { currentDebtPesos, creditBalancePesos };
     if (gramsEl?.dataset?.manual === '1' && gramsRaw !== undefined && gramsRaw !== '') {
       const currentDebtGrams = Number(gramsRaw);
       if (!Number.isFinite(currentDebtGrams) || currentDebtGrams < 0) {
@@ -2274,12 +2291,15 @@ const App = {
 
     tableBody.innerHTML = this.clients.map(client => {
       const debtPesos = Number(client.currentDebtPesos) || 0;
+      const creditFav = Number(client.creditBalancePesos) || 0;
       const debtGrams = Number(client.currentDebtGrams) || 0;
       const creditLimit = Number(client.creditLimitPesos ?? 50000000);
       const usagePct = creditLimit > 0 ? Math.min(100, Math.round((debtPesos / creditLimit) * 100)) : 0;
 
       let statusBadge = `<span class="stat-badge pos">Al Día</span>`;
-      if (debtPesos > 0) {
+      if (creditFav > 0) {
+        statusBadge = `<span class="stat-badge pos">Saldo a Favor</span>`;
+      } else if (debtPesos > 0) {
         statusBadge = usagePct > 70 
           ? `<span class="stat-badge neg">Límite Alto (${usagePct}%)</span>` 
           : `<span class="stat-badge" style="background: rgba(245, 158, 11, 0.2); color: #b79b68;">Con Saldo</span>`;
@@ -2295,7 +2315,9 @@ const App = {
           <td>${statusBadge}</td>
           <td class="text-right mono" style="font-size: 0.85rem; color: var(--text-muted);">$${creditLimit.toLocaleString('es-CO')}</td>
           <td class="text-right mono" style="font-weight: 800; font-size: 1.05rem; color: ${debtPesos > 0 ? '#f87171' : '#34d399'};">
-            $${debtPesos.toLocaleString('es-CO')}
+            ${creditFav > 0
+              ? `<span>+$${creditFav.toLocaleString('es-CO')}</span><div style="font-size: 0.7rem; color: #34d399; font-weight: 700;">Saldo a favor</div>`
+              : `$${debtPesos.toLocaleString('es-CO')}`}
           </td>
           <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">
             ${debtGrams.toFixed(2)} g
@@ -2469,9 +2491,11 @@ const App = {
 
                 <div class="cartera-card-debt-box">
                   <div>
-                    <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Saldo Pendiente</div>
+                    <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">${(Number(client.creditBalancePesos) || 0) > 0 ? 'Saldo a Favor' : 'Saldo Pendiente'}</div>
                     <div class="cartera-debt-amount" style="color: ${debtPesos > 0 ? '#f87171' : '#34d399'};">
-                      $${debtPesos.toLocaleString('es-CO')}
+                      ${(Number(client.creditBalancePesos) || 0) > 0
+                        ? `+$${Number(client.creditBalancePesos).toLocaleString('es-CO')}`
+                        : `$${debtPesos.toLocaleString('es-CO')}`}
                     </div>
                   </div>
                   <div style="text-align: right;">
@@ -2562,7 +2586,9 @@ const App = {
                 </div>
               </td>
               <td class="text-right mono" style="font-weight: 800; font-size: 1.05rem; color: ${debtPesos > 0 ? '#f87171' : '#34d399'};">
-                $${debtPesos.toLocaleString('es-CO')}
+                ${(Number(client.creditBalancePesos) || 0) > 0
+                  ? `<span>+$${Number(client.creditBalancePesos).toLocaleString('es-CO')}</span><div style="font-size: 0.7rem; color: #34d399; font-weight: 700;">Saldo a favor</div>`
+                  : `$${debtPesos.toLocaleString('es-CO')}`}
               </td>
               <td class="text-right mono" style="font-weight: 700; color: var(--gold-light);">
                 ${debtGrams.toFixed(2)} g
@@ -4526,13 +4552,15 @@ const App = {
 
     const debtPesos = Number(isCxC ? entity.currentDebtPesos : entity.balanceDuePesos) || 0;
     const debtGrams = Number(isCxC ? entity.currentDebtGrams : entity.balanceDueGrams) || 0;
-    const creditFav = !isCxC ? (Number(entity.creditBalancePesos) || 0) : 0;
+    const creditFav = Number(entity.creditBalancePesos) || 0;
 
     const dispEl = document.getElementById('abono-current-debt-display');
     if (dispEl) {
-      if (!isCxC && creditFav > 0) {
+      if (creditFav > 0) {
         dispEl.style.color = '#34d399';
-        dispEl.innerText = `Saldo a favor actual con este proveedor: +$${creditFav.toLocaleString('es-CO')} (Deuda: $0)`;
+        dispEl.innerText = isCxC
+          ? `Saldo a favor actual de este cliente: +$${creditFav.toLocaleString('es-CO')} (Deuda: $0)`
+          : `Saldo a favor actual con este proveedor: +$${creditFav.toLocaleString('es-CO')} (Deuda: $0)`;
       } else {
         dispEl.style.color = debtPesos > 0 ? '#f87171' : '#34d399';
         dispEl.innerText = `Saldo pendiente actual: $${debtPesos.toLocaleString('es-CO')} (${debtGrams.toFixed(2)} g oro)`;
@@ -4578,7 +4606,7 @@ const App = {
       if (selectEl) {
         selectEl.innerHTML = sorted.map(e => {
           const d = Number(isCxC ? e.currentDebtPesos : e.balanceDuePesos) || 0;
-          const fav = !isCxC ? (Number(e.creditBalancePesos) || 0) : 0;
+          const fav = Number(e.creditBalancePesos) || 0;
           const suffix = fav > 0
             ? ` (A favor: +$${fav.toLocaleString('es-CO')})`
             : ` (Saldo: $${d.toLocaleString('es-CO')})`;
@@ -4636,17 +4664,23 @@ const App = {
     if (previewEl) {
       const type = document.getElementById('abono-type')?.value;
       const entityId = document.getElementById('abono-entity-id')?.value;
-      if (type === 'pago_cxp' && totalCredited > 0 && entityId) {
-        const sup = (this.suppliers || []).find(s => s.id === entityId);
-        const currentDebt = sup ? Math.max(Number(sup.balanceDuePesos) || 0, Number(sup.balanceManoDeObra) || 0) : 0;
-        const prevCredit = sup ? (Number(sup.creditBalancePesos) || 0) : 0;
+      if ((type === 'pago_cxp' || type === 'abono_cxc') && totalCredited > 0 && entityId) {
+        const isCxC = type === 'abono_cxc';
+        const entity = isCxC
+          ? (this.clients || []).find(c => c.id === entityId)
+          : (this.suppliers || []).find(s => s.id === entityId);
+        const currentDebt = entity
+          ? (isCxC ? (Number(entity.currentDebtPesos) || 0) : Math.max(Number(entity.balanceDuePesos) || 0, Number(entity.balanceManoDeObra) || 0))
+          : 0;
+        const prevCredit = entity ? (Number(entity.creditBalancePesos) || 0) : 0;
+        const labelEnt = isCxC ? 'este cliente' : 'este proveedor';
         if (totalCredited > currentDebt) {
           const excess = totalCredited - currentDebt;
           const totalFav = prevCredit + excess;
           previewEl.style.display = 'block';
           previewEl.innerText = currentDebt > 0
-            ? `Cubre la deuda actual ($${currentDebt.toLocaleString('es-CO')}) y quedan +$${excess.toLocaleString('es-CO')} como Saldo a Favor con este proveedor.`
-            : `Se abonarán +$${excess.toLocaleString('es-CO')} como Saldo a Favor (anticipo)${prevCredit > 0 ? ` • Acumulado: +$${totalFav.toLocaleString('es-CO')}` : ' con este proveedor'}.`;
+            ? `Cubre la deuda actual ($${currentDebt.toLocaleString('es-CO')}) y quedan +$${excess.toLocaleString('es-CO')} como Saldo a Favor ${isCxC ? 'de' : 'con'} ${labelEnt}.`
+            : `Se abonarán +$${excess.toLocaleString('es-CO')} como Saldo a Favor (anticipo)${prevCredit > 0 ? ` • Acumulado: +$${totalFav.toLocaleString('es-CO')}` : ` ${isCxC ? 'de' : 'con'} ${labelEnt}`}.`;
         } else {
           previewEl.style.display = 'none';
           previewEl.innerText = '';
@@ -4703,7 +4737,7 @@ const App = {
         this.gastosData = null;
         const creditAdded = Number(res.payment?.creditAdded) || 0;
         if (creditAdded > 0) {
-          alert(`¡Abono registrado con éxito! Se cubrió la deuda y quedó un Saldo a Favor de +$${creditAdded.toLocaleString('es-CO')} con ${res.payment?.entityName || 'el proveedor'}.`);
+          alert(`¡Abono registrado con éxito! Se cubrió la deuda y quedó un Saldo a Favor de +$${creditAdded.toLocaleString('es-CO')} (${res.payment?.entityName || ''}).`);
         } else {
           alert('¡Abono registrado con éxito en el libro mayor!');
         }
@@ -6111,7 +6145,12 @@ const App = {
     const kpiLiabSub = document.getElementById('bg-kpi-liabilities-sub');
     const kpiLiabTag = document.getElementById('bg-kpi-liabilities-tag');
     if (kpiLiab) kpiLiab.innerText = `$${(pasivos.total || 0).toLocaleString('es-CO')}`;
-    if (kpiLiabSub) kpiLiabSub.innerText = `Proveedores: $${(pasivos.proveedoresPesos || 0).toLocaleString('es-CO')} | Talleres: $${(pasivos.manosDeObraTalleres || 0).toLocaleString('es-CO')}`;
+    if (kpiLiabSub) {
+      const cliAdv = Number(pasivos.anticiposClientesPesos) || 0;
+      kpiLiabSub.innerText = cliAdv > 0
+        ? `Proveedores: $${(pasivos.proveedoresPesos || 0).toLocaleString('es-CO')} | Talleres: $${(pasivos.manosDeObraTalleres || 0).toLocaleString('es-CO')} | Anticipos Clientes: $${cliAdv.toLocaleString('es-CO')}`
+        : `Proveedores: $${(pasivos.proveedoresPesos || 0).toLocaleString('es-CO')} | Talleres: $${(pasivos.manosDeObraTalleres || 0).toLocaleString('es-CO')}`;
+    }
     if (kpiLiabTag) kpiLiabTag.innerText = `Apalancamiento: ${ratios.debtToAssetRatio || 0}%`;
 
     const kpiWorth = document.getElementById('bg-kpi-net-worth');
@@ -6497,17 +6536,18 @@ const App = {
     const colLiabEq = document.getElementById('bg-col-total-liab-equity');
     if (colLiabEq) colLiabEq.innerText = `$${((pasivos.total || 0) + (patrimonio.netWorth || 0)).toLocaleString('es-CO')}`;
 
-    // 5.1 Pasivos Proveedores
+    // 5.1 Pasivos Proveedores & Anticipos de Clientes
     const subCxpProv = document.getElementById('bg-subtotal-cxp-prov');
-    if (subCxpProv) subCxpProv.innerText = `$${(pasivos.proveedoresPesos || 0).toLocaleString('es-CO')}`;
+    if (subCxpProv) subCxpProv.innerText = `$${((pasivos.proveedoresPesos || 0) + (pasivos.anticiposClientesPesos || 0)).toLocaleString('es-CO')}`;
 
     const listProv = document.getElementById('bg-list-pasivos-prov');
     if (listProv) {
       const creditors = (pasivos.creditors || []).filter(c => (c.balanceDuePesos || 0) > 0);
-      if (creditors.length === 0) {
+      const cliCredits = pasivos.clientsWithCredit || [];
+      if (creditors.length === 0 && cliCredits.length === 0) {
         listProv.innerHTML = `<div style="padding: 12px; text-align: center; color: var(--text-dim); font-size: 0.82rem;">Al día con proveedores de oro y producto terminado.</div>`;
       } else {
-        listProv.innerHTML = creditors.map(c => `
+        const provHtml = creditors.map(c => `
           <div class="balance-line-item">
             <div>
               <div style="font-weight: 700; color: var(--text-headings); font-size: 0.88rem;">${this.escapeHtml(c.name)}</div>
@@ -6518,6 +6558,20 @@ const App = {
             </span>
           </div>
         `).join('');
+        const cliHtml = cliCredits.map(c => `
+          <div class="balance-line-item">
+            <div>
+              <div style="font-weight: 700; color: var(--text-headings); font-size: 0.88rem;">
+                Saldo a Favor Cliente: ${this.escapeHtml(c.name)}
+              </div>
+              <div style="font-size: 0.72rem; color: var(--text-dim);">Anticipo recibido de joyería (se descuenta en próximo despacho)</div>
+            </div>
+            <span class="mono line-val" style="color: var(--danger-accent); font-weight: 800;">
+              $${(c.creditBalancePesos || 0).toLocaleString('es-CO')}
+            </span>
+          </div>
+        `).join('');
+        listProv.innerHTML = provHtml + cliHtml;
       }
     }
 
@@ -6763,6 +6817,12 @@ const App = {
                 <td style="padding: 6px 4px;">2.2 Manos de Obra por Liquidar (Talleres)</td>
                 <td style="padding: 6px 4px; text-align: right;" class="mono">$${(pasivos.manosDeObraTalleres || 0).toLocaleString('es-CO')}</td>
               </tr>
+              ${(pasivos.anticiposClientesPesos || 0) > 0 ? `
+                <tr style="background: #fef2f2; font-weight: 700;">
+                  <td style="padding: 6px 4px;">2.3 Saldos a Favor de Clientes (Anticipos)</td>
+                  <td style="padding: 6px 4px; text-align: right;" class="mono">$${(pasivos.anticiposClientesPesos || 0).toLocaleString('es-CO')}</td>
+                </tr>
+              ` : ''}
               <tr style="border-top: 1px solid #dc2626; font-weight: 800;">
                 <td style="padding: 6px 4px; color: #dc2626;">TOTAL PASIVOS EXIGIBLES:</td>
                 <td style="padding: 6px 4px; text-align: right; color: #dc2626;" class="mono">$${(pasivos.total || 0).toLocaleString('es-CO')}</td>
@@ -6940,6 +7000,12 @@ const App = {
     ((pasivos.creditors || []).filter(c => (c.balanceManoDeObra || 0) > 0)).forEach((w, idx) => {
       lines.push(['2.2.'+(idx+1),'Taller: '+w.name,w.puroInHandsGrams+' g 24K en custodia',w.balanceManoDeObra,'Mano de obra pendiente'].map(AureaSafe.csvCell).join(';'));
     });
+    if ((pasivos.anticiposClientesPesos || 0) > 0) {
+      lines.push('2.3;Saldos a Favor de Clientes (Anticipos);;' + (pasivos.anticiposClientesPesos || 0) + ';');
+      (pasivos.clientsWithCredit || []).forEach((c, idx) => {
+        lines.push(['2.3.'+(idx+1),'Cliente: '+c.name,'',c.creditBalancePesos,'Saldo a favor'].map(AureaSafe.csvCell).join(';'));
+      });
+    }
 
     lines.push('');
     // Patrimonio
