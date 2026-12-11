@@ -4957,6 +4957,11 @@ const App = {
 
     const { summary, items } = this.cuadreData;
 
+    const cuadreTransferBtn = document.getElementById('cuadre-transfer-btn');
+    if (cuadreTransferBtn) {
+      cuadreTransferBtn.style.display = (this.hasPermission('cuadre-caja', 'canEdit') || this.hasPermission('metodos-pago', 'canEdit')) ? '' : 'none';
+    }
+
     // 1. KPI Cards
     const elIn = document.getElementById('cuadre-kpi-inflows');
     const elInSub = document.getElementById('cuadre-kpi-inflows-sub');
@@ -5226,17 +5231,22 @@ const App = {
   _getMethodCurrentBalance(methodName) {
     if (!methodName) return 0;
     const norm = String(methodName).trim().toLowerCase();
-    const pm = (this.paymentMethods || []).find(m => String(m.name || '').trim().toLowerCase() === norm);
-    if (pm && pm.stats && typeof pm.stats.balance === 'number') return pm.stats.balance;
     const cuadreAcc = (this.cuadreData?.summary?.methodBalances || []).find(m => String(m.method || '').trim().toLowerCase() === norm);
     if (cuadreAcc && typeof cuadreAcc.balance === 'number') return cuadreAcc.balance;
+    const pm = (this.paymentMethods || []).find(m => String(m.name || '').trim().toLowerCase() === norm);
+    if (pm && pm.stats && typeof pm.stats.balance === 'number') return pm.stats.balance;
     return 0;
   },
 
   async openTransferFundsModal(defaultFrom = '') {
+    const fetches = [];
     if ((!this.paymentMethods || this.paymentMethods.length < 2) && typeof this.loadPaymentMethodsSummary === 'function') {
-      try { await this.loadPaymentMethodsSummary(); } catch (e) {}
+      fetches.push(this.loadPaymentMethodsSummary().catch(() => {}));
     }
+    if (!this.cuadreData && typeof this.loadCuadreData === 'function') {
+      fetches.push(this.loadCuadreData().catch(() => {}));
+    }
+    if (fetches.length > 0) await Promise.all(fetches);
     const fromSel = document.getElementById('trf-from-method');
     const toSel = document.getElementById('trf-to-method');
     if (!fromSel || !toSel) return;
