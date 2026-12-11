@@ -102,8 +102,11 @@ test('Los campos de dinero formatean miles y millones y se parsean correctamente
   const {scale,context}=client();
   const safe=context.AureaSafe;
   assert.equal(safe.formatMoneyInput('1500000'),'1.500.000');
+  assert.equal(safe.formatMoneyInput('8000000'),'8.000.000');
   assert.equal(safe.formatMoneyInput('348000'),'348.000');
   assert.equal(safe.parseMoney('1.500.000'),1500000);
+  assert.equal(safe.parseMoney('8.000.000'),8000000);
+  assert.equal(safe.parseMoney('800.0000'),8000000);
   assert.equal(safe.parseMoney('348.000'),348000);
   assert.equal(safe.parseMoney('0'),0);
   scale.setCustomSaleRate('355.000');

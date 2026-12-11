@@ -23,7 +23,7 @@
       if (!cleaned) return 0;
       const normalized = cleaned.includes(',')
         ? cleaned.replace(/\./g, '').replace(',', '.')
-        : (/\.\d{3}(?:\D|$)/.test(cleaned) || (cleaned.match(/\./g) || []).length > 1
+        : (/\.\d{3,}/.test(cleaned) || (cleaned.match(/\./g) || []).length > 1
             ? cleaned.replace(/\./g, '')
             : cleaned);
       const n = Number(normalized);
@@ -41,6 +41,11 @@
       if (!el) return fallback;
       const raw = String(el.value ?? '').trim();
       if (!raw) return fallback;
+      if (el.dataset?.moneyInput === '1') {
+        const clean = raw.replace(/\./g, '').replace(',', '.').replace(/[^\d.-]/g, '');
+        const n = Number(clean);
+        return Number.isFinite(n) ? n : fallback;
+      }
       return helpers.parseMoney(raw);
     },
     setMoneyValue(target, val, { emptyIfZero = false } = {}) {
@@ -79,7 +84,7 @@
             target.setSelectionRange(pos, pos);
           }
         }
-      });
+      }, true);
     }
   };
   if(typeof module!=='undefined' && module.exports) module.exports=helpers;
